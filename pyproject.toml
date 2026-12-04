@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "social-learning"
-version = "0.1.0"
+version = "1.0.0"
 description = "Active-inference learners that explain an expert: world learning and preference learning in one foraging world"
 readme = "README.md"
 license = "MIT"
