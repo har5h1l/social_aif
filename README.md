@@ -95,5 +95,4 @@ See [citation metadata](CITATION.cff) and the [MIT license](LICENSE).
 ## Feedback
 
 The research and implementation remain under active development. Feedback and questions are
-welcome by [email](mailto:28hshah@gmail.com) or through the
-[repository's issue tracker](https://github.com/har5h1l/social_aif/issues).
+welcome by [email](mailto:28hshah@gmail.com).
