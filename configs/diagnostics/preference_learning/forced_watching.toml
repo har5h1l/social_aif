@@ -1,0 +1,45 @@
+# Agreement check: every episode has the expert present and watched, so every run has exactly k
+# observations after k episodes. Compares the learner's inference with an exact calculation.
+# Preference learning: the learner infers the expert's preference c_E = (w, kappa) from its
+# behaviour and keeps its own preference (explaining is not adopting); the world model is known.
+realization = "preference_learning"
+
+[run]
+episodes_per_run = 40
+steps_per_episode = 20
+p_expert = 1.0
+root_seed = 20261116
+
+[scale.smoke]                # 8 episodes so both seeds include expert-present episodes
+runs = 2
+episodes_per_run = 8
+
+[scale.pilot]
+runs = 10
+
+[scale.full]
+runs = 100
+
+[world]
+corridor_length = 5        # red and blue at depths 1..5: 25 layouts
+learner_rho = 1.0          # move success probability
+expert_rho = 1.0
+observation_noise = 0.0    # chance the observed record is replaced by one of the other two
+
+[expert]
+gamma = 10.0               # expert precision over options
+
+[learner]
+own_preference = [0.7, 0.1]  # the learner's own C_F = (w, kappa); fixed, independent of c_E
+grid_resolution = 101      # grid over [0, 1] x [0, kappa_max] for c_E
+kappa_max = 0.5
+assumed_gamma = 10.0       # precision the learner assumes for the expert
+wait_cost = 0.02           # cost of waiting one step at the hub to watch
+posterior_checkpoints = [0, 1, 2, 5, 10, 20, 39]
+
+[[agents]]
+name = "dynamics_equal_forced"
+kind = "dynamics_equal"
+alpha = 1.0
+beta = 1.0
+watch = "always"

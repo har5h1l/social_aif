@@ -1,0 +1,118 @@
+# longer_episodes (12 steps) with the information bonuses off (alpha = beta = 0) for every
+# learner: the matched set at 12 steps. Same root seed and settings as longer_episodes, so runs
+# pair by seed. Anchor: preference_inferred_a0_b0 must equal that learner in the earlier
+# two-learner run of this config (results/archive/superseded/) exactly.
+# World learning: the learner does not know the episode's map; the expert has private cues about
+# it (right with probability cue_accuracy), may want blue instead of red, and is seen through a
+# noisy channel that both share.
+realization = "world_learning"
+
+[run]
+episodes_per_run = 40
+steps_per_episode = 12      # alone the learner reaches at most two of the three patches in 9 steps
+p_expert = 0.5             # probability the expert is present in an episode (shared schedule)
+p_leaves = 0.0             # probability a present episode is an expert-leaves episode
+leave_after = 3            # steps the expert stays in an expert-leaves episode
+root_seed = 20261116
+
+[scale.smoke]                # 8 episodes so both seeds include expert-present episodes
+runs = 2
+episodes_per_run = 8
+
+[scale.pilot]
+runs = 10
+
+[scale.full]
+runs = 100
+
+[world]
+arms = [3, 3, 3]
+cue_accuracy = 0.8
+p_expert_blue = 0.5
+radius = 1                 # the expert is visible within one edge
+social_noise = 0.01        # matched channel noise in environment, planner and filter
+
+[expert]
+horizon = 6                # look-ahead (best action at future choices); part of the expert law every learner assumes
+
+[learner]
+horizon = 6                # look-ahead (best action at future choices); the loop uses min(horizon, steps remaining)
+reward = 1.0               # value of eating red
+move_cost = 0.02
+
+[[agents]]
+name = "aif_baseline_a0"
+kind = "aif_baseline"
+alpha = 0.0
+beta = 0.0
+
+[[agents]]
+name = "copier_a0"
+kind = "copier"
+alpha = 0.0
+
+[[agents]]
+name = "preference_equal_a0_b0"
+kind = "preference_equal"
+alpha = 0.0
+beta = 0.0
+
+[[agents]]
+name = "preference_inferred_a0_b0"
+kind = "preference_inferred"
+alpha = 0.0
+beta = 0.0
+
+[[agents]]
+name = "true_belief_a0_b0"
+kind = "true_belief"
+alpha = 0.0
+beta = 0.0
+
+[[contrasts]]
+treatment = "preference_inferred_a0_b0"
+control = "true_belief_a0_b0"
+metric = "utility"
+episodes = "present"
+
+[[contrasts]]
+treatment = "preference_inferred_a0_b0"
+control = "true_belief_a0_b0"
+metric = "expert_log_evidence"
+episodes = "present"
+
+[[contrasts]]
+treatment = "preference_inferred_a0_b0"
+control = "true_belief_a0_b0"
+metric = "utility"
+episodes = "present_false_belief"
+
+[[contrasts]]
+treatment = "preference_inferred_a0_b0"
+control = "true_belief_a0_b0"
+metric = "utility"
+episodes = "present_true_belief"
+
+[[contrasts]]
+treatment = "preference_inferred_a0_b0"
+control = "preference_equal_a0_b0"
+metric = "utility"
+episodes = "present_blue"
+
+[[contrasts]]
+treatment = "preference_inferred_a0_b0"
+control = "aif_baseline_a0"
+metric = "utility"
+episodes = "present"
+
+[[contrasts]]
+treatment = "copier_a0"
+control = "aif_baseline_a0"
+metric = "utility"
+episodes = "present"
+
+[[contrasts]]
+treatment = "true_belief_a0_b0"
+control = "aif_baseline_a0"
+metric = "utility"
+episodes = "present"

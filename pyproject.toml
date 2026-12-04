@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "social-learning"
+version = "0.1.0"
+description = "Active-inference learners that explain an expert: world learning and preference learning in one foraging world"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Harshil Shah" }]
+requires-python = "==3.12.11"
+dependencies = [
+    "inferactively-pymdp==1.0.4",
+    "numpy==2.5.4",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black>=25,<27",
+    "isort>=6,<8",
+    "mypy>=1.14,<2",
+    "pytest>=8.3,<9",
+]
+visualization = [
+    "matplotlib==3.11.2",
+    "pillow==13.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.black]
+line-length = 100
+target-version = ["py312"]
+
+[tool.isort]
+profile = "black"
+line_length = 100
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "scripts", "tools"]
+strict = true
+warn_unused_ignores = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: bounded smoke or resume checks"]

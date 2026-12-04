@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.cache/
+*.egg-info/
+build/
+dist/
+.venv/
+.env
+.DS_Store
+/results/*
+!/results/README.md
+!/results/paper.tar.gz
+!/results/paper.tar.gz.sha256

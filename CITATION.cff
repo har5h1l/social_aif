@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+title: "Learning by Explaining: Social Inference and Learning in Active Inference"
+message: "If you use this software or build on the methods described in the paper, please cite the paper and record the software tag or commit you used."
+type: software
+version: 0.1.0
+authors:
+  - family-names: Shah
+    given-names: Harshil
+license: MIT
+repository-code: "https://github.com/har5h1l/social_aif"
+preferred-citation:
+  type: article
+  title: "Learning by Explaining: Social Inference and Learning in Active Inference"
+  authors:
+    - family-names: Shah
+      given-names: Harshil
+  year: 2026
+  url: "https://github.com/har5h1l/social_aif/blob/main/manuscript/paper.pdf"

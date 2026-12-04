@@ -1,0 +1,87 @@
+# Preference acquisition, aligned: the task's preference c* equals the expert's (c* = c_E).
+# Each run has a task value c* that only the evaluator sees. The learner acts on
+# C_F = trust x E_q[c_E] + (1 - trust) x C_F0, with C_F0 its prior mean. Scored by task utility.
+# Preference learning: the learner infers the expert's preference c_E = (w, kappa) from its
+# behaviour and keeps its own preference (explaining is not adopting); the world model is known.
+realization = "preference_learning"
+
+[run]
+episodes_per_run = 40
+steps_per_episode = 20
+p_expert = 0.5
+root_seed = 20261116
+
+[scale.smoke]                # 8 episodes so both seeds include expert-present episodes
+runs = 2
+episodes_per_run = 8
+
+[scale.pilot]
+runs = 10
+
+[scale.full]
+runs = 100
+
+[world]
+corridor_length = 5        # red and blue at depths 1..5: 25 layouts
+learner_rho = 1.0
+expert_rho = 1.0
+observation_noise = 0.0
+task_value = "expert"
+
+[expert]
+gamma = 10.0
+
+[learner]
+own_preference = [0.5, 0.25]  # C_F0 = prior mean of c_E on [0, 1] x [0, kappa_max]
+grid_resolution = 101
+kappa_max = 0.5
+assumed_gamma = 10.0
+wait_cost = 0.02
+posterior_checkpoints = [0, 1, 2, 5, 10, 20, 39]
+
+[[agents]]
+name = "copier"
+kind = "copier"
+act = "copy"               # takes the option it saw the expert take, else its prediction
+
+[[agents]]
+name = "dynamics_equal_trust0"
+kind = "dynamics_equal"
+alpha = 1.0
+beta = 1.0
+trust = 0.0
+
+[[agents]]
+name = "dynamics_equal_trust05"
+kind = "dynamics_equal"
+alpha = 1.0
+beta = 1.0
+trust = 0.5
+
+[[agents]]
+name = "dynamics_equal_trust1"
+kind = "dynamics_equal"
+alpha = 1.0
+beta = 1.0
+trust = 1.0
+
+[[agents]]
+name = "dynamics_given_trust0"
+kind = "dynamics_given"
+alpha = 1.0
+beta = 1.0
+trust = 0.0
+
+[[agents]]
+name = "dynamics_given_trust05"
+kind = "dynamics_given"
+alpha = 1.0
+beta = 1.0
+trust = 0.5
+
+[[agents]]
+name = "dynamics_given_trust1"
+kind = "dynamics_given"
+alpha = 1.0
+beta = 1.0
+trust = 1.0

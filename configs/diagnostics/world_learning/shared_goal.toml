@@ -1,0 +1,67 @@
+# Main world where every expert wants red, so preference_equal is correct.
+# World learning: the learner does not know the episode's map; the expert has private cues about
+# it (right with probability cue_accuracy), may want blue instead of red, and is seen through a
+# noisy channel that both share.
+realization = "world_learning"
+
+[run]
+episodes_per_run = 40
+steps_per_episode = 9      # alone the learner reaches at most two of the three patches in 9 steps
+p_expert = 0.5             # probability the expert is present in an episode (shared schedule)
+p_leaves = 0.0             # probability a present episode is an expert-leaves episode
+leave_after = 3            # steps the expert stays in an expert-leaves episode
+root_seed = 20261116
+
+[scale.smoke]                # 8 episodes so both seeds include expert-present episodes
+runs = 2
+episodes_per_run = 8
+
+[scale.pilot]
+runs = 10
+
+[scale.full]
+runs = 100
+
+[world]
+arms = [3, 3, 3]
+cue_accuracy = 0.8
+p_expert_blue = 0.0
+radius = 1                 # the expert is visible within one edge
+social_noise = 0.01        # matched channel noise in environment, planner and filter
+
+[expert]
+horizon = 6                # look-ahead (best action at future choices); part of the expert law every learner assumes
+
+[learner]
+horizon = 6                # look-ahead (best action at future choices); the loop uses min(horizon, steps remaining)
+reward = 1.0               # value of eating red
+move_cost = 0.02
+
+[[agents]]
+name = "aif_baseline"
+kind = "aif_baseline"
+alpha = 1.0
+beta = 0.0
+
+[[agents]]
+name = "copier"
+kind = "copier"
+alpha = 1.0
+
+[[agents]]
+name = "preference_equal"
+kind = "preference_equal"
+alpha = 1.0
+beta = 1.0
+
+[[agents]]
+name = "preference_inferred"
+kind = "preference_inferred"
+alpha = 1.0
+beta = 1.0
+
+[[agents]]
+name = "true_belief"
+kind = "true_belief"
+alpha = 1.0
+beta = 1.0
