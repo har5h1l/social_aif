@@ -607,30 +607,24 @@ def robustness(numbers: Numbers) -> Figure:
     main = "agent={}-solitary,expert=all,expert_cue=all"
     other = "agent={}-solitary,expert=all"
     configs = (
-        ("foraging", "main task", main, learners),
-        ("all_layouts", "all 72 layouts", other, learners),
-        ("food_2", "food worth 2 nats", other, learners),
-        ("food_8", "food worth 8 nats", other, learners),
-        ("steps_8", "8 steps per episode", other, learners),
-        ("unexplained_5pct", "5% unexplained actions", other, learners),
-        (
-            "learner_accuracy_70",
-            "own cue correct 70%",
-            "agent={}-solitary,prior=70,expert=all",
-            learners[:1],
-        ),
+        ("foraging", "main task", main),
+        ("all_layouts", "all 72 layouts", other),
+        ("food_2", "food worth 2 nats", other),
+        ("food_8", "food worth 8 nats", other),
+        ("steps_8", "8 steps per episode", other),
+        ("unexplained_5pct", "5% unexplained actions", other),
     )
     figure = _figure(3.6)
     ax = figure.subplots()
     rows = [
         [
             (LEARNERS[agent], numbers.get(config, "survived", group.format(agent)))
-            for agent in agents
+            for agent in learners
         ]
-        for config, _, group, agents in configs
+        for config, _, group in configs
     ]
     _dot_rows(ax, rows)
-    _name_rows(ax, [name for _, name, _, _ in configs])
+    _name_rows(ax, [name for _, name, _ in configs])
     _rules(ax, len(rows))
     _zero(ax)
     ax.set_xlabel(f"{ABOVE_SOLITARY} in finding food")

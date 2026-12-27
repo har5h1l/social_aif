@@ -15,3 +15,11 @@ dist/
 !/results/README.md
 !/results/results.tar.gz
 !/results/results.tar.gz.sha256
+
+# Agent instructions and notes stay private
+.agents/
+.claude/
+.codex/
+AGENTS.md
+CLAUDE.md
+agent_docs/

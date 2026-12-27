@@ -8,7 +8,7 @@ The paper has one [task](tasks.md) and four experiments. Each uses one or more c
 | 1. Understanding someone | What does the expert want, even when it is mistaken? | known | `watching` |
 | 2. Learning about the world through them (main) | Does explaining the expert help the learner find its own food, and how much of that comes from linking the expert's mind to the world? | unknown | `foraging`; `expert_accuracy_100` |
 | 3. Choosing where to watch | Where would the learner watch the expert, and does it help it find food later? | known while watching, then unknown | `choosing` |
-| 4. When they are built differently | The shared structure is wrong. When does explaining still help? | unknown | `expert_smells_food`, `expert_ignores_food`, `expert_horizon_3`; appendix `expert_scripted` |
+| 4. When they are built differently | The shared structure is wrong. When does explaining still help? | unknown | `expert_smells_food`, `expert_ignores_food`, `expert_horizon_3`; also `expert_scripted`, not in the paper |
 
 An assumption about the expert can be wrong in two ways. In Experiments 1 and 2 the shortcut
 learners have the **contents** of the explanation wrong: what the expert wants, or how accurate its
@@ -53,12 +53,12 @@ the solitary learner.
 
 ## Main text and appendix
 
-| Experiment | Main text | Appendix |
-| --- | --- | --- |
-| 1 | full learner, true-belief learner; frequency learner in the same table, split by whether the expert's cue is right | none |
-| 2 | full learner, mind-only learner, true-belief learner, egocentric learner, solitary learner; one sentence on `expert_accuracy_100` | egocentric true-belief learner, reaction learner, full learner without look-ahead, full learner without social curiosity; the table of `expert_accuracy_100` |
-| 3 | one look: full learner (chosen situation, random situation, no observation); solitary learner; learner given the preference as the ceiling | two and three looks |
-| 4 | `expert_smells_food`, `expert_ignores_food`, `expert_horizon_3`: for each, the full learner, its reference and the solitary learner | true-belief learner, egocentric learner and full learner without look-ahead beside each of the three; `expert_scripted` |
+| Experiment | Main text | Appendix | Not in the paper |
+| --- | --- | --- | --- |
+| 1 | full learner, true-belief learner, frequency learner, split by whether the expert's cue is right | none | none |
+| 2 | full learner, mind-only learner, true-belief learner, egocentric learner, solitary learner; one sentence each on `expert_accuracy_100`, the full learner without social curiosity, the reaction learner and the full learner without look-ahead | `food_2`, `food_8`, `all_layouts`, `steps_8` and `unexplained_5pct`, in one figure | egocentric true-belief learner; `learner_accuracy_70` |
+| 3 | one look: full learner (chosen situation, random situation, no observation); solitary learner; learner given the preference as the ceiling | none | two and three looks |
+| 4 | `expert_smells_food`, `expert_ignores_food`, `expert_horizon_3`: for each, the full learner, its reference and the solitary learner | none | true-belief learner, egocentric learner and full learner without look-ahead beside each of the three; `expert_scripted` |
 
 The **reference** of Experiment 4 says what full knowledge of an expert would give. For beliefs beside
 an expert that follows a rule, it is a learner that knows the rule exactly
@@ -116,7 +116,7 @@ its explanation does not describe.
 | Smells its food | It takes the expert to have had a cue. It never did |
 | Ignores food | It reads wants and a cue into moves that have neither |
 | Looks 3 steps ahead | The full learner takes it to plan 9 steps ahead |
-| Scripted (appendix) | It takes the expert to plan and to weigh what it may learn |
+| Scripted (not in the paper) | It takes the expert to plan and to weigh what it may learn |
 
 For each expert the analysis reports four things:
 

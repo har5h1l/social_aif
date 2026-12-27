@@ -90,8 +90,6 @@ def rows() -> list[tuple[str, str, str]]:
         ("all_layouts", "food_2", "food_8", "steps_8", "unexplained_5pct"), (*three, "mind_only")
     ):
         out.append((config, "survived", f"agent={agent}-{beside}"))
-    group = "agent=full-solitary,prior=70,expert=all"
-    out.append(("learner_accuracy_70", "survived", group))
     return out
 
 
@@ -120,7 +118,7 @@ def test_every_figure_is_written(tmp_path: Path) -> None:
         ("choosing", "survived", "agent=solitary,expert=all,glimpses=0"),
         ("foraging", "survived", "agent=full-mind_only,expert=all,expert_cue=wrong"),
         ("expert_ignores_food", "map_bits_3", "agent=knows_rule,expert=all,wants=told"),
-        ("learner_accuracy_70", "survived", "agent=full-solitary,prior=70,expert=all"),
+        ("steps_8", "survived", "agent=mind_only-solitary,expert=all"),
     ],
 )
 def test_a_missing_row_is_named(tmp_path: Path, missing: tuple[str, str, str]) -> None:
