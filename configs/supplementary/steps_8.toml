@@ -1,0 +1,15 @@
+# Robustness: 8 steps per episode and an 8-step look-ahead.
+base = "../paper/foraging.toml"
+learners = ["full", "mind_only", "true_belief", "egocentric", "solitary"]
+
+[analysis]
+part = "supplementary"
+
+[run]
+steps_per_episode = 8
+
+[expert]
+horizon = 8
+
+[learner]
+horizon = 8

@@ -1,721 +1,670 @@
-"""The paper's data figures, drawn from saved results only.
+"""The paper's figures, drawn from ``paper.csv`` alone (``scripts/figures.py``).
 
-Fig. 4 social inference (E3, E1, E2, E18), Fig. 5 task utility (E6), Fig. 6 seeking (E5, E9, E10);
-the files keep the names ``fig2_social_inference``, ``fig3_seeking`` and ``fig4_acquisition_use``.
-Every band is the paper's interval (``stats``: 10,000 bootstrap draws over runs, one mean per run
-first), so a band equals the matching row of ``numbers.csv``. Every learner keeps one colour, one marker and one line style in all
-figures. Fig. 1 is a diagram and is not drawn here.
+Nothing is computed here: every point and interval is one row of the table, and a row that a
+figure needs but the table lacks raises ``ValueError`` with its name. Each figure is written as
+a vector PDF and a PNG, 5.5 in wide.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-import matplotlib
+import pandas as pd
+from matplotlib import rc_context
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure, SubFigure
+from matplotlib.lines import Line2D
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-from matplotlib.axes import Axes  # noqa: E402
-from matplotlib.figure import Figure  # noqa: E402
-from matplotlib.lines import Line2D  # noqa: E402
-
-from social_learning.analysis import paper  # noqa: E402
-from social_learning.analysis.stats import paired_contrast, seed_interval  # noqa: E402
-from social_learning.analysis.tables import Record  # noqa: E402
-
-Keep = Callable[[Record], bool]
-Interval = tuple[float, float, float]
-
-INK = "#0b0b0b"
-INK_SECONDARY = "#52514e"
-GRID = "#e4e3df"
-SURFACE = "#ffffff"
-
-# One style per learner, in a fixed order. Preference learning and world learning name the same
-# role differently (dynamics_equal / preference_inferred, dynamics_given / true_belief,
-# prior / aif_baseline, copier / copier); the pairs share a style key and take their legend label
-# from the task's own map. Colours pass the dataviz validator on adjacent pairs; markers and line
-# styles carry identity a second way.
-STYLES: dict[str, dict[str, Any]] = {
-    "inferred": {"color": "#2a78d6", "marker": "o", "ls": "-"},
-    "true_belief": {"color": "#eb6834", "marker": "s", "ls": (0, (5, 2))},
-    "baseline": {"color": "#1baf7a", "marker": "^", "ls": "-"},
-    "copier": {"color": "#6250d6", "marker": "D", "ls": (0, (1, 1.5))},
+WIDTH = 5.5
+INK = "#222222"
+MUTED = "#666666"
+GRID = "#e4e4e4"
+STYLE: dict[Any, Any] = {
+    "font.size": 8,
+    "axes.titlesize": 8,
+    "axes.labelsize": 8,
+    "xtick.labelsize": 8,
+    "ytick.labelsize": 8,
+    "legend.fontsize": 8,
+    "text.color": INK,
+    "axes.labelcolor": INK,
+    "axes.edgecolor": MUTED,
+    "xtick.color": MUTED,
+    "ytick.color": MUTED,
+    "axes.spines.top": False,
+    "axes.spines.right": False,
+    "axes.linewidth": 0.6,
+    "grid.color": GRID,
+    "grid.linewidth": 0.6,
+    "lines.linewidth": 1.3,
+    "lines.markersize": 4,
+    "pdf.fonttype": 42,
 }
-# Legend labels: the learner names used in the manuscript.
-WORLD_LABELS = {
-    "inferred": "Joint inference",
-    "true_belief": "Informed expert",
-    "baseline": "Independent",
+
+
+@dataclass(frozen=True)
+class Learner:
+    """How one learner looks in every figure, under the paper's name for it."""
+
+    label: str
+    color: str
+    marker: str
+    line: Literal["-", "--", ":", "-."] = "-"
+    filled: bool = True
+
+
+LEARNERS = {
+    "full": Learner("full learner", "#2a78d6", "o"),
+    "true_belief": Learner("true-belief learner", "#eb6834", "s"),
+    "egocentric": Learner("egocentric learner", "#1baf7a", "^"),
+    "egocentric_true_belief": Learner("egocentric true-belief learner", "#4a3aa7", "D"),
+    "solitary": Learner("solitary learner", "#555555", "H", "--"),
+    "frequency": Learner("frequency learner", "#c2497f", "v"),
+    "mind_only": Learner("mind-only learner", "#a0368f", "P"),
+    "reaction": Learner("reaction learner", "#9a3b2e", "p"),
+    "no_look_ahead": Learner("full, no look-ahead", "#6da7ec", "<"),
+    "no_social_curiosity": Learner("full, no social curiosity", "#7d8b1f", ">"),
+    "curious": Learner("chosen situation", "#7a1f5c", "o"),
+    "random_pick": Learner("random situation", "#b08900", "s"),
+    "never_watched": Learner("no observation", "#777777", "d", ":"),
+    "told_wants": Learner("given preference", "#222222", "*", "-."),
+    "expert": Learner("the expert itself", "#999999", "", "--"),
 }
-# Fig. 4d-e replay one learner's records, so the "baseline" style is the own-evidence update there,
-# not an independently acting learner.
-COMMON_RECORD_LABELS = {**WORLD_LABELS, "baseline": "Own evidence"}
-PREFERENCE_LABELS = {"inferred": "Shared reliability", "true_belief": "Known reliability"}
-ORDER = ("inferred", "true_belief", "baseline")
-# Three steps of the "inferred" hue, light to dark, for the three expert cue accuracies (E10).
-ACCURACY_SHADES = {0.6: "#9cc0ee", 0.8: "#2a78d6", 0.95: "#123f78"}
-NEUTRAL = "#8a8985"
-
-LINE_WIDTH = 1.4
-FIGURE_WIDTH = 6.5
-
-CHANCE = 1.0 / 3.0
-CUE_ACCURACIES = (0.6, 0.8, 0.95)
-WEIGHTS = (0, 1, 2)
-# Dark and light grey with distinct markers for series that are not learners (budgets, beliefs,
-# goals, information weights), so no learner style can be mistaken for them.
-SERIES = (
-    {"color": "#3d3c39", "marker": "P"},
-    {"color": "#8a8985", "marker": "X"},
+KNOWS_EXPERT = Learner("learner that knows this expert", INK, "o", filled=False)
+WEIGHED = (
+    (Learner("1 episode", "#c9a7dd", "o"), 1),
+    (Learner("2 episodes", "#9560b8", "o"), 2),
+    (Learner("6 episodes", "#4f2272", "o"), 6),
 )
-# The expert's preferred food, in the colours of the task diagrams (Fig. 1).
-GOAL_STYLES = {
-    "all experts": {"color": "#3d3c39", "marker": "o"},
-    "red expert": {"color": "#c23b22", "marker": "P"},
-    "blue expert": {"color": "#24479a", "marker": "X"},
-}
-MAP_SUBSETS = {"false_belief": "false", "true_belief": "true"}
-WINDOWS = ((0, 10), (10, 20), (20, 30), (30, 40))
+"""The learner that weighs four explanations of the expert, by the episodes it has watched."""
+TOLD_LOOK_AHEAD = Learner("full learner told the look-ahead", INK, "o", filled=False)
+EXPERTS = (("all", "all experts"), ("same_food", "same food"), ("other_food", "other food"))
+FOUND = "Found its food in time (%)"
+ABOVE_SOLITARY = "Points above the solitary learner"
+
+Value = tuple[float, float, float]
+"""Estimate, lower and upper end of the 95% interval."""
 
 
-# --- Pure helpers over episode records -------------------------------------------------------
+class Numbers:
+    """The rows of ``paper.csv``, by config, quantity and group."""
+
+    def __init__(self, path: Path) -> None:
+        table = pd.read_csv(path)
+        keys = zip(table["config"], table["quantity"], table["group"])
+        values = zip(table["estimate"], table["lower"], table["upper"])
+        self.path = path
+        self.rows: dict[tuple[str, str, str], Value] = dict(zip(keys, values))
+
+    def get(self, config: str, quantity: str, group: str) -> Value:
+        try:
+            return self.rows[config, quantity, group]
+        except KeyError:
+            raise ValueError(
+                f"{self.path} has no row config={config} quantity={quantity} group={group}"
+            ) from None
 
 
-def block_keep(subset: str, low: int, high: int, also: Keep = lambda row: True) -> Keep:
-    """Episodes in ``[low, high)`` that are in the (``+``-joined) subset and pass ``also``."""
-    kept = paper.keep(subset)
-    return lambda row: low <= int(row["episode"]) < high and kept(row) and also(row)
+# ---- Drawing ----
 
 
-def as_tuple(value: Mapping[str, float]) -> Interval:
-    return value["mean"], value["lower"], value["upper"]
+def _figure(height: float) -> Figure:
+    return Figure(figsize=(WIDTH, height), layout="constrained")
 
 
-def level_band(rows: Sequence[Record], agent: str, metric: str, kept: Keep) -> Interval:
-    """Mean over runs of each run's mean, with the paper's interval."""
-    return as_tuple(seed_interval(paper.seed_means(paper.of(rows, agent, kept), metric)))
-
-
-def gap_band(
-    rows: Sequence[Record], treatment: str, control: str, metric: str, kept: Keep
-) -> Interval:
-    """Treatment minus control over the same kept episodes, paired by run (as in the numbers)."""
-    pair = paper.paired_means(
-        paper.of(rows, treatment, kept), paper.of(rows, control, kept), metric
-    )
-    return as_tuple(paired_contrast(*pair))
-
-
-def _curve(
-    rows: Sequence[Record],
-    band: Callable[[Keep], Interval],
-    subset: str,
-    block: int,
-    also: Keep,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Positions (block centres) and a (n, 3) array of mean, lower, upper, one row per block."""
-    xs, stats = [], []
-    for low in range(0, 1 + max(int(row["episode"]) for row in rows), block):
-        kept = block_keep(subset, low, low + block, also)
-        if any(kept(row) for row in rows):
-            xs.append(low + (block - 1) / 2)
-            stats.append(band(kept))
-    return np.array(xs), np.array(stats)
-
-
-def level_curve(
-    rows: Sequence[Record],
-    agent: str,
-    metric: str,
-    subset: str,
-    block: int = 1,
-    also: Keep = lambda row: True,
-) -> tuple[np.ndarray, np.ndarray]:
-    return _curve(rows, lambda kept: level_band(rows, agent, metric, kept), subset, block, also)
-
-
-def gap_curve(
-    rows: Sequence[Record],
-    treatment: str,
-    control: str,
-    metric: str,
-    subset: str,
-    block: int = 1,
-    also: Keep = lambda row: True,
-) -> tuple[np.ndarray, np.ndarray]:
-    return _curve(
-        rows, lambda kept: gap_band(rows, treatment, control, metric, kept), subset, block, also
-    )
-
-
-def window_gaps(
-    scored: Sequence[Record],
-    treatment: str = "preference_inferred",
-    control: str = "true_belief",
-    windows: Sequence[tuple[int, int]] = WINDOWS,
-) -> dict[str, list[Interval]]:
-    """Per-step log score, treatment minus control, by episode window and belief of the expert.
-
-    ``scored`` has one row per (run, episode, step) and learner (``agent``) with
-    ``expert_log_evidence`` and ``truth_false_belief``.
-    """
-    return {
-        name: [
-            gap_band(scored, treatment, control, "expert_log_evidence", block_keep(subset, lo, hi))
-            for lo, hi in windows
-        ]
-        for name, subset in (("false belief", "false_belief"), ("true belief", "true_belief"))
-    }
-
-
-# --- Drawing helpers --------------------------------------------------------------------------
-
-
-def style_axis(ax: Axes, title: str, xlabel: str, ylabel: str) -> None:
-    ax.set_title(title, fontsize=8, loc="left", color=INK)
-    ax.set_xlabel(xlabel, fontsize=7.5, color=INK_SECONDARY)
-    ax.set_ylabel(ylabel, fontsize=7.5, color=INK_SECONDARY)
-    ax.tick_params(labelsize=7, colors=INK_SECONDARY, length=2.5, width=0.6)
-    ax.set_facecolor(SURFACE)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
-    for side in ("left", "bottom"):
-        ax.spines[side].set_color(INK_SECONDARY)
-        ax.spines[side].set_linewidth(0.6)
-    ax.grid(axis="y", color=GRID, linewidth=0.6)
-    ax.set_axisbelow(True)
-
-
-def reference_line(ax: Axes, y: float) -> None:
-    ax.axhline(y, color=INK_SECONDARY, linewidth=0.6, zorder=1)
-
-
-def draw_curve(
+def _points(
     ax: Axes,
-    xs: np.ndarray,
-    stats: np.ndarray,
-    key: str | None = None,
+    look: Learner,
+    x: Sequence[float],
+    values: Sequence[Value],
     *,
-    color: str | None = None,
-    label: str | None = None,
-    markers: bool = False,
+    joined: bool = True,
 ) -> None:
-    style = STYLES[key] if key else {"color": color, "marker": "o", "ls": "-"}
-    shade = str(color or style["color"])
-    ax.fill_between(xs, stats[:, 1], stats[:, 2], color=shade, alpha=0.15, linewidth=0, zorder=2)
-    ax.plot(
-        xs,
-        stats[:, 0],
-        color=shade,
-        linestyle=style["ls"],
-        linewidth=LINE_WIDTH,
-        marker=str(style["marker"]) if markers else None,
-        markersize=4.5,
-        markeredgecolor=SURFACE,
-        markeredgewidth=0.8,
-        label=label,
-        zorder=3,
-        solid_capstyle="round",
-    )
-
-
-def draw_points(
-    ax: Axes,
-    xs: Sequence[float] | np.ndarray,
-    stats: np.ndarray,
-    key: str,
-    label: str | None = None,
-) -> None:
-    """Markers joined by a line, with interval bars (few x values)."""
-    style = STYLES[key]
+    """One learner's estimates with their intervals."""
+    y = [value[0] for value in values]
+    error = [[v[0] - v[1] for v in values], [v[2] - v[0] for v in values]]
     ax.errorbar(
-        xs,
-        stats[:, 0],
-        yerr=[stats[:, 0] - stats[:, 1], stats[:, 2] - stats[:, 0]],
-        color=str(style["color"]),
-        linestyle=style["ls"],
-        linewidth=LINE_WIDTH,
-        marker=str(style["marker"]),
-        markersize=5,
-        markeredgecolor=SURFACE,
-        markeredgewidth=0.8,
-        elinewidth=0.9,
+        x,
+        y,
+        yerr=error,
+        color=look.color,
+        marker=look.marker,
+        linestyle=look.line if joined else "none",
+        markerfacecolor=look.color if look.filled else "white",
+        elinewidth=0.8,
         capsize=0,
-        label=label,
-        zorder=3,
     )
 
 
-def end_label(ax: Axes, x: float, y: float, text: str, dy: float = 0.0) -> None:
-    ax.annotate(
-        text,
-        (x, y),
-        xytext=(3, dy),
-        textcoords="offset points",
-        fontsize=6.5,
-        color=INK,
-        va="center",
-        annotation_clip=False,
-    )
-
-
-def learner_legend(
-    figure: Figure,
-    labels: Mapping[str, str],
-    keys: Sequence[str] = ORDER,
-    y: float = 0.0,
-    loc: Literal["lower center", "upper center"] = "lower center",
+def _dot_rows(
+    ax: Axes, rows: Sequence[Sequence[tuple[Learner, Value]]], *, spacing: float = 0.22
 ) -> None:
-    handles = [
-        Line2D(
-            [],
-            [],
-            color=str(STYLES[k]["color"]),
-            linestyle=STYLES[k]["ls"],
-            linewidth=LINE_WIDTH,
-            marker=str(STYLES[k]["marker"]),
-            markersize=4.5,
-            label=labels[k],
-        )
-        for k in keys
-    ]
-    figure.legend(
-        handles=handles,
-        loc=loc,
-        bbox_to_anchor=(0.5, y),
-        ncol=len(handles),
-        fontsize=7,
-        frameon=False,
-        handlelength=2.4,
-    )
-
-
-def save(figure: Figure, path: Path) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(path, format=path.suffix.lstrip("."), facecolor=SURFACE)
-    plt.close(figure)
-    return path
-
-
-def panel_label(ax: Axes, letter: str) -> None:
-    ax.text(
-        -0.02,
-        1.14,
-        letter,
-        transform=ax.transAxes,
-        fontsize=9,
-        fontweight="bold",
-        color=INK,
-        va="bottom",
-        ha="right",
-    )
-
-
-# --- Fig. 4 (fig2_social_inference): social inference -----------------------------------------------------------------
-
-
-def draw_preference_prediction(ax: Axes, episodes: Sequence[Record]) -> None:
-    """E1: explaining minus prior and minus logit predictor, log score by episode (expert present)."""
-    reference_line(ax, 0.0)
-    for other, key, text in (
-        ("prior", "baseline", "vs prior predictor"),
-        ("copier", "copier", "vs conditional logit"),
-    ):
-        xs, stats = gap_curve(episodes, "dynamics_equal", other, "log_score", "present")
-        draw_curve(ax, xs, stats, key, label=text)
-    ax.legend(fontsize=6.5, frameon=False, loc="upper right", handlelength=1.8)
-    style_axis(ax, "Prediction of the expert", "episode", "log score gain (nats)")
-
-
-def draw_regime_mass(ax: Axes, episodes: Sequence[Record]) -> None:
-    """E1: preferred-option attribution by episode (expert present)."""
-    xs, stats = level_curve(episodes, "dynamics_equal", "mass_on_true_regime", "present")
-    draw_curve(ax, xs, stats, "inferred")
-    ax.set_ylim(0, 1)
-    style_axis(ax, "Preferred-option attribution", "episode", "posterior mass")
-
-
-def draw_false_belief(ax: Axes, windows: Mapping[str, Sequence[Interval]]) -> None:
-    """E2: inferred minus true-belief learner, log score per step, by episode window."""
-    reference_line(ax, 0.0)
-    xs = np.arange(len(next(iter(windows.values()))))
-    for name, key, shift in (("false belief", "inferred", -0.06), ("true belief", None, 0.06)):
-        stats = np.array(windows[name])
-        if key:
-            draw_points(ax, xs + shift, stats, key)
-        else:
+    """Horizontal dot plot: one line per row, the row's estimates spread about its centre."""
+    for row, marks in enumerate(rows):
+        for index, (look, value) in enumerate(marks):
             ax.errorbar(
-                xs + shift,
-                stats[:, 0],
-                yerr=[stats[:, 0] - stats[:, 1], stats[:, 2] - stats[:, 0]],
-                color=NEUTRAL,
-                linewidth=LINE_WIDTH,
-                marker="o",
-                markersize=5,
-                markeredgecolor=SURFACE,
-                markeredgewidth=0.8,
-                elinewidth=0.9,
-                capsize=0,
-                zorder=3,
+                value[0],
+                row + spacing * (index - (len(marks) - 1) / 2),
+                xerr=[[value[0] - value[1]], [value[2] - value[0]]],
+                color=look.color,
+                marker=look.marker,
+                markerfacecolor=look.color if look.filled else "white",
+                linestyle="none",
+                elinewidth=1,
             )
-        end_label(ax, xs[-1] + shift + 0.05, stats[-1, 0], name, dy=0 if key else 8)
-    ax.set_xticks(xs, [f"{lo}-{hi - 1}" for lo, hi in WINDOWS])
-    ax.set_xlim(-0.3, len(xs) - 0.2)
-    style_axis(
-        ax, "Prediction under false beliefs", "episodes", "gain over informed expert (nats/step)"
+    ax.grid(axis="x")
+
+
+def _name_rows(ax: Axes, names: Sequence[str]) -> None:
+    """Name the rows of a dot plot, the first at the top."""
+    ax.set_yticks(range(len(names)), list(names))
+    ax.set_ylim(len(names) - 0.5, -0.5)
+
+
+def _rules(ax: Axes, rows: int) -> None:
+    for row in range(rows - 1):
+        ax.axhline(row + 0.5, color=GRID, linewidth=0.6)
+
+
+def _zero(ax: Axes) -> None:
+    ax.axvline(0, color=MUTED, linewidth=0.8)
+
+
+def _handle(look: Learner, *, line: bool = True) -> Line2D:
+    return Line2D(
+        [],
+        [],
+        color=look.color,
+        marker=look.marker,
+        linestyle=look.line if line else "none",
+        markerfacecolor=look.color if look.filled else "white",
+        label=look.label,
     )
 
 
-def draw_kappa_bias(ax: Axes, bias: Mapping[str, Interval]) -> None:
-    """E3: posterior mean κ minus true κ after the last episode, by the learner's dynamics."""
-    reference_line(ax, 0.0)
-    for x, (agent, key) in enumerate(
-        (("dynamics_equal", "inferred"), ("dynamics_given", "true_belief"))
-    ):
-        draw_points(ax, [x], np.array([bias[agent]]), key)
-    ax.set_xticks(
-        [0, 1], [PREFERENCE_LABELS[k].replace(" ", "\n") for k in ("inferred", "true_belief")]
+def _legend(figure: Figure, looks: Sequence[Learner], columns: int, *, line: bool = True) -> None:
+    figure.legend(
+        handles=[_handle(look, line=line) for look in looks],
+        loc="outside upper center",
+        ncols=columns,
+        frameon=False,
+        handlelength=2.2,
+        columnspacing=1.2,
     )
-    ax.set_xlim(-0.6, 1.6)
-    style_axis(ax, "Travel-cost attribution", "", "κ bias (posterior − true)")
 
 
-def draw_map_recovery(ax: Axes, bands: Mapping[str, Mapping[str, Interval]]) -> None:
-    """E18: probability on the true map at the fixed step, by the expert's belief and filter."""
-    keys = {
-        "preference_inferred": "inferred",
-        "true_belief": "true_belief",
-        "aif_baseline": "baseline",
-    }
-    for i, (model, key) in enumerate(keys.items()):
-        stats = np.array([bands[model][subset] for subset in MAP_SUBSETS])
-        shift = (i - 1) * 0.18
-        ax.errorbar(
-            np.arange(len(MAP_SUBSETS)) + shift,
-            stats[:, 0],
-            yerr=[stats[:, 0] - stats[:, 1], stats[:, 2] - stats[:, 0]],
-            color=str(STYLES[key]["color"]),
-            linestyle="none",
-            marker=str(STYLES[key]["marker"]),
-            markersize=5,
-            markeredgecolor=SURFACE,
-            markeredgewidth=0.8,
-            elinewidth=0.9,
-            capsize=0,
-            zorder=3,
-        )
-    ax.set_xticks(range(len(MAP_SUBSETS)), list(MAP_SUBSETS.values()))
-    ax.set_xlim(-0.5, len(MAP_SUBSETS) - 0.5)
-    ax.set_ylim(0, 1)
-    style_axis(ax, f"Map recovery at step {paper.E18_STEP}", "expert's belief", "P(true map)")
+def _looks(learners: Sequence[str]) -> list[Learner]:
+    return [LEARNERS[name] for name in learners]
 
 
-def map_recovery_bands(scored: Sequence[Record]) -> dict[str, dict[str, Interval]]:
-    """{filter: {subset: interval}} of P(true map) at the fixed step, as in ``e18.p_true_map.*``."""
-    at_step = [row for row in scored if row["step"] == paper.E18_STEP]
-    return {
-        model: {
-            subset: level_band(at_step, model, "p_true_map", paper.keep(subset))
-            for subset in MAP_SUBSETS
-        }
-        for model in paper.E18_FILTERS
-    }
+def _end_labels(ax: Axes, x: float, ends: dict[str, float], gap: float) -> None:
+    """Name each series at the right of the axes, at least ``gap`` data units apart."""
+    placed: list[tuple[str, float]] = []
+    for name, y in sorted(ends.items(), key=lambda item: item[1]):
+        placed.append((name, max(y, placed[-1][1] + gap) if placed else y))
+    shift = sum(y - ends[name] for name, y in placed) / len(placed)
+    for name, y in placed:
+        ax.text(x, y - shift, LEARNERS[name].label, color=LEARNERS[name].color, va="center")
 
 
-def figure_social_inference(results: paper.Results, out: Path) -> Path:
-    preference = results.episodes("preference_learning/main")
-    # The per-step common-record scores are not saved, so they are replayed once (about 100 s).
-    scored = [{**row, "agent": row["model"]} for row in results.replayed("world_learning/main")]
-    bias = {
-        agent: as_tuple(
-            seed_interval(
-                paper.kappa_bias(results.episodes("preference_learning/mismatched_dynamics"), agent)
+def _grid_under_data(ax: Axes, start: float, end: float) -> None:
+    """Horizontal grid lines and an x axis that stop where the direct labels begin, with the axis
+    label and the title centred on them."""
+    left, right = ax.get_xlim()
+    centre = ((start + end) / 2 - left) / (right - left)
+    ax.set_xlabel(ax.get_xlabel(), x=centre)
+    ax.set_title(ax.get_title(), x=centre)
+    low, high = ax.get_ylim()
+    for tick in ax.get_yticks():
+        if low <= tick <= high:
+            ax.hlines(tick, start, end, color=GRID, linewidth=0.6, zorder=0)
+    ax.spines["bottom"].set_bounds(start, end)
+
+
+# ---- Main figures ----
+
+
+def reading(numbers: Numbers) -> Figure:
+    """Experiment 1: reading what the expert wants and predicting its next move."""
+    learners = ("full", "true_belief", "frequency")
+    figure = _figure(2.3)
+    axes = figure.subplots(1, 2, sharey=True)
+    panels = (
+        ("want_right", "Preference identified (%)"),
+        ("moves_right", "Next action predicted (%)"),
+    )
+    for ax, (quantity, label) in zip(axes, panels):
+        for offset, agent in zip((-0.18, 0.0, 0.18), learners):
+            values = [
+                numbers.get("watching", quantity, f"agent={agent},expert_cue={state}")
+                for state in ("right", "wrong")
+            ]
+            _points(ax, LEARNERS[agent], [offset, 1 + offset], values, joined=False)
+        ax.set_xticks([0, 1], ["correct", "wrong"])
+        ax.set_xlim(-0.5, 1.5)
+        ax.set_xlabel("Expert's cue")
+        ax.set_title(label)
+        ax.set_ylim(0, 103)
+        ax.grid(axis="y")
+    _legend(figure, _looks(learners), 3, line=False)
+    return figure
+
+
+def finding_food(numbers: Numbers) -> Figure:
+    """Experiment 2: the share that found its food, by episode, beside the expert's own."""
+    learners = ("full", "mind_only", "true_belief", "egocentric", "solitary")
+    episodes = range(1, 7)
+    figure = _figure(3.4)
+    axes = figure.subplots(1, 3, sharey=True)
+    lowest = 100.0
+    for ax, (expert, title) in zip(axes, EXPERTS):
+        own = [
+            numbers.get(
+                "foraging", "expert_survived", f"agent=expert,expert={expert},episode={episode}"
             )
+            for episode in episodes
+        ]
+        look = LEARNERS["expert"]
+        ax.plot(episodes, [v[0] for v in own], color=look.color, linestyle=look.line)
+        ax.fill_between(
+            episodes, [v[1] for v in own], [v[2] for v in own], color=look.color, alpha=0.18, lw=0
         )
-        for agent in ("dynamics_equal", "dynamics_given")
-    }
-    figure, axes = plt.subplots(2, 3, figsize=(FIGURE_WIDTH, 4.5))
-    draw_kappa_bias(axes[0, 0], bias)
-    draw_preference_prediction(axes[0, 1], preference)
-    draw_regime_mass(axes[0, 2], preference)
-    draw_false_belief(axes[1, 0], window_gaps(scored))
-    draw_map_recovery(axes[1, 1], map_recovery_bands(scored))
-    for ax, letter in zip(axes.flat, "abcde"):
-        panel_label(ax, letter)
-    axes[1, 2].axis("off")
-    handles = [
-        Line2D(
-            [],
-            [],
-            color=str(STYLES[k]["color"]),
-            linestyle="none",
-            marker=str(STYLES[k]["marker"]),
-            markersize=5,
-            label=label,
+        for index, agent in enumerate(learners):
+            values = [
+                numbers.get(
+                    "foraging", "survived", f"agent={agent},expert={expert},episode={episode}"
+                )
+                for episode in episodes
+            ]
+            offset = 0.09 * (index - 2)
+            _points(ax, LEARNERS[agent], [episode + offset for episode in episodes], values)
+            lowest = min(lowest, *(v[1] for v in values))
+        ax.set_title(title)
+        ax.set_xticks(list(episodes))
+        ax.set_xlabel("Episode")
+        ax.grid(axis="y")
+    axes[0].set_ylim(10 * (lowest // 10), 101)
+    axes[0].set_ylabel(FOUND)
+    _legend(figure, _looks((*learners, "expert")), 3)
+    return figure
+
+
+def _gain_by_food(figure: Figure | SubFigure, numbers: Numbers, learners: Sequence[str]) -> None:
+    """Each learner's points above the solitary learner, one panel per expert's food."""
+    axes = figure.subplots(1, 3, sharex=True, sharey=True)
+    for ax, (expert, title) in zip(axes, EXPERTS):
+        rows = [
+            [
+                (
+                    LEARNERS[agent],
+                    numbers.get(
+                        "foraging",
+                        "survived",
+                        f"agent={agent}-solitary,expert={expert},expert_cue=all",
+                    ),
+                )
+            ]
+            for agent in learners
+        ]
+        _dot_rows(ax, rows)
+        _zero(ax)
+        ax.set_title(title)
+        ax.set_xticks([-10, 0, 10, 20])
+    _name_rows(axes[0], [LEARNERS[agent].label for agent in learners])
+    axes[1].set_xlabel(ABOVE_SOLITARY)
+
+
+def gain(numbers: Numbers) -> Figure:
+    """Experiment 2: points above the solitary learner, and what the full learner adds to the
+    mind-only learner."""
+    figure = _figure(3.9)
+    top, bottom = figure.subfigures(2, 1, height_ratios=[1.2, 1], squeeze=False)[:, 0]
+    _gain_by_food(top, numbers, ("full", "mind_only", "true_belief", "egocentric"))
+    cues = (
+        ("all", "all episodes"),
+        ("right", "expert's cue correct"),
+        ("wrong", "expert's cue wrong"),
+    )
+    difference = Learner("full minus mind-only learner", INK, "o")
+    ax = bottom.subplots()
+    group = "agent=full-mind_only,expert=all,expert_cue={}"
+    values = [numbers.get("foraging", "survived", group.format(state)) for state, _ in cues]
+    _dot_rows(ax, [[(difference, value)] for value in values])
+    for row, value in enumerate(values):
+        ax.annotate(
+            f"{value[0]:+.1f}".replace("-", "\N{MINUS SIGN}"),
+            (value[0], row),
+            xytext=(0, 5),
+            textcoords="offset points",
+            ha="center",
         )
-        for k, label in COMMON_RECORD_LABELS.items()
+    _zero(ax)
+    _name_rows(ax, [name for _, name in cues])
+    ax.set_title("What linking mind to world adds: full learner minus mind-only learner")
+    ax.set_xticks(range(-4, 13, 4))
+    ax.set_xlabel("Difference in points")
+    return figure
+
+
+CHOOSING_PANELS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("want_right", "Expert's preference\nidentified (%)", ("told_wants", "never_watched")),
+    ("survived", "Found its food\nin time (%)", ("told_wants", "never_watched", "solitary")),
+)
+"""Quantity, title and the learners that do not look."""
+LOOKERS = ("curious", "random_pick")
+
+
+def _chosen(numbers: Numbers, quantity: str, agent: str, glimpses: int) -> Value:
+    return numbers.get("choosing", quantity, f"agent={agent},expert=all,glimpses={glimpses}")
+
+
+def choosing(numbers: Numbers) -> Figure:
+    """Experiment 3: one look, picked out of curiosity or at random."""
+    learners = (*LOOKERS, "never_watched", "told_wants", "solitary")
+    figure = _figure(1.9)
+    axes = figure.subplots(1, 2, sharey=True)
+    for ax, (quantity, title, references) in zip(axes, CHOOSING_PANELS):
+        rows = []
+        for agent in learners:
+            marks = []
+            if agent in LOOKERS or agent in references:
+                value = _chosen(numbers, quantity, agent, 1 if agent in LOOKERS else 0)
+                marks.append((LEARNERS[agent], value))
+            rows.append(marks)
+        _dot_rows(ax, rows)
+        _rules(ax, len(rows))
+        ax.set_title(title)
+    _name_rows(axes[0], [LEARNERS[agent].label for agent in learners])
+    return figure
+
+
+def _weighs(episode: int) -> str:
+    return f"agent=weighs_explanations,episode={episode}"
+
+
+def other_experts(numbers: Numbers) -> Figure:
+    """Experiment 4: beside experts that are not what the full learner takes them to be.
+
+    Food is found by a learner that forages and has to work out what the expert wants. In the
+    other panels it only watches, and is told that. The last panel is a learner that weighs four
+    explanations of the expert, one of them right.
+    """
+    names = ("core expert", "senses its food", "ignores food", "plans 3 steps\nahead")
+    full = LEARNERS["full"]
+    # config, agent that knows the expert, right explanation
+    experts: tuple[tuple[str, str | None, str], ...] = (
+        ("foraging", None, "same_as_me"),
+        ("expert_smells_food", "knows_rule", "smells_food"),
+        ("expert_ignores_food", "knows_rule", "ignores_food"),
+        ("expert_horizon_3", "told_look_ahead", "plans_3"),
+    )
+    figure = _figure(4.6)
+    axes = figure.subplots(2, 2, sharey=True).ravel()
+    panels = (
+        ("survived", "Points above the solitary learner"),
+        ("moves_log_score_3", "Log probability of first 3 actions (nats)"),
+        ("map_bits_3", "Bits about the map after 3 actions"),
+    )
+    for ax, (quantity, title) in zip(axes, panels):
+        rows: list[list[tuple[Learner, Value]]] = []
+        for config, knower, _ in experts:
+            group = "agent={},expert=all,wants=told"
+            if quantity == "survived":  # nobody that knows a rule forages
+                group = "agent={}-solitary,expert=all" + (
+                    ",expert_cue=all" if config == "foraging" else ""
+                )
+                knower = None if knower == "knows_rule" else knower
+            marks = [(full, numbers.get(config, quantity, group.format("full")))]
+            if knower is not None:
+                marks.append((KNOWS_EXPERT, numbers.get(config, quantity, group.format(knower))))
+            rows.append(marks)
+        _dot_rows(ax, rows, spacing=0.3)
+        if quantity != "moves_log_score_3":
+            _zero(ax)
+        ax.set_title(title)
+    beliefs = [
+        [
+            (look, numbers.get(config, f"belief_{right}", _weighs(episode)))
+            for look, episode in WEIGHED
+        ]
+        for config, _, right in experts
     ]
-    axes[1, 2].legend(
-        handles=handles,
-        title="Updates on common records",
-        loc="center left",
-        fontsize=7,
-        title_fontsize=7,
+    _dot_rows(axes[3], beliefs, spacing=0.24)
+    axes[3].axvline(25, color=MUTED, linewidth=0.8, linestyle=":")  # equal belief in all four
+    axes[3].set_xlim(20, 104)
+    axes[3].set_xticks([25, 50, 75, 100])
+    axes[3].set_title("Belief in the correct explanation (%)")
+    for ax in axes:
+        _rules(ax, len(experts))
+    _name_rows(axes[0], names)
+    _legend(figure, (full, KNOWS_EXPERT), 2, line=False)
+    figure.legend(
+        handles=[_handle(look, line=False) for look, _ in WEIGHED],
+        title="Learner that considers four explanations, after",
+        loc="outside lower center",
+        ncols=3,
         frameon=False,
     )
-    figure.tight_layout(w_pad=1.2, h_pad=2.0)
-    return save(figure, out / "fig2_social_inference.pdf")
+    return figure
 
 
-# --- Fig. 6 (fig3_seeking): seeking --------------------------------------------------------------------------
+# ---- Appendix figures ----
 
 
-def draw_series(
-    ax: Axes,
-    xs: Sequence[float] | np.ndarray,
-    stats: np.ndarray,
-    index: int,
-    label: str,
-    dy: float = 0.0,
-    style: Mapping[str, str] | None = None,
-) -> None:
-    """A series that is not a learner: markers joined by a line, interval bars, end label.
-
-    ``style`` (colour and marker) overrides the neutral style ``SERIES[index]``.
-    """
-    style = style or SERIES[index]
-    ax.errorbar(
-        xs,
-        stats[:, 0],
-        yerr=[stats[:, 0] - stats[:, 1], stats[:, 2] - stats[:, 0]],
-        color=style["color"],
-        linewidth=LINE_WIDTH,
-        marker=style["marker"],
-        markersize=5,
-        markeredgecolor=SURFACE,
-        markeredgewidth=0.8,
-        elinewidth=0.9,
-        capsize=0,
-        zorder=3,
+def gain_all(numbers: Numbers) -> Figure:
+    """Every learner's points above the solitary learner, by the expert's food."""
+    learners = (
+        "full",
+        "mind_only",
+        "true_belief",
+        "egocentric",
+        "egocentric_true_belief",
+        "reaction",
+        "no_look_ahead",
+        "no_social_curiosity",
     )
-    end_label(ax, xs[-1] + 0.1, stats[-1, 0], label, dy=dy)
+    figure = _figure(2.5)
+    _gain_by_food(figure, numbers, learners)
+    return figure
 
 
-def draw_expert_value(ax: Axes, value: Mapping[float, Interval]) -> None:
-    """E5: preference_inferred minus aif_baseline utility against the learner's cue accuracy."""
-    reference_line(ax, 0.0)
-    xs = sorted(value)
-    draw_points(ax, xs, np.array([value[x] for x in xs]), "inferred")
-    ax.set_xticks(xs, ["1/3\n(chance)" if x == CHANCE else f"{x:g}" for x in xs])
-    style_axis(ax, "Value of the expert", "learner's own cue accuracy", "utility gain")
-
-
-def draw_first_waits(ax: Axes, waits: Mapping[str, Mapping[float, Interval]]) -> None:
-    """E5: share of expert-present episodes whose first action is a wait."""
-    for key in ("inferred", "baseline"):
-        xs = sorted(waits[key])
-        draw_points(ax, xs, np.array([waits[key][x] for x in xs]), key)
-    ax.set_xticks(sorted(waits["inferred"]), ["1/3\n(chance)", "0.6", "0.8", "0.95"])
-    ax.set_ylim(0, 1.05)
-    style_axis(ax, "Waiting at step 1", "learner's own cue accuracy", "wait at step 1")
-
-
-def draw_beta_cost(ax: Axes, curves: Mapping[float, tuple[np.ndarray, np.ndarray]]) -> None:
-    """E10: cumulative utility, beta = 1 minus beta = 0, by episode, per expert cue accuracy."""
-    reference_line(ax, 0.0)
-    for accuracy in sorted(curves):
-        xs, stats = curves[accuracy]
-        draw_curve(ax, xs, stats, color=ACCURACY_SHADES[accuracy])
-        end_label(ax, xs[-1], stats[-1, 0], f"{accuracy:g}", dy={0.95: 5, 0.8: -5}.get(accuracy, 0))
-    ax.set_xlim(None, 44)
-    style_axis(ax, "Cost of β, by expert accuracy", "episode", "cumulative utility, β=1 − β=0")
-
-
-def draw_weights(ax: Axes, curves: Mapping[str, Sequence[Interval]]) -> None:
-    """E9: joint learner's utility minus α = β = 0, against one information weight."""
-    reference_line(ax, 0.0)
-    for index, (label, dy) in enumerate((("α (β = 0)", 7), ("β (α = 0)", -7))):
-        draw_series(ax, WEIGHTS, np.array(curves[label]), index, label, dy)
-    ax.set_xticks(WEIGHTS)
-    ax.set_xlim(-0.2, WEIGHTS[-1] + 0.9)
-    style_axis(ax, "Information weights, 9 steps", "weight", "utility − (α = β = 0)")
-
-
-def weight_curves(rows: Sequence[Record]) -> dict[str, list[Interval]]:
-    """Utility minus α = β = 0 (expert-present episodes) as α rises at β = 0, and β at α = 0."""
-    present = paper.keep("present")
-
-    def gap(a: int, b: int) -> Interval:
-        if a == b == 0:
-            return (0.0, 0.0, 0.0)
-        return gap_band(
-            rows, f"preference_inferred_a{a}_b{b}", paper.LEARNER_A0_B0, "utility", present
-        )
-
-    return {
-        "α (β = 0)": [gap(w, 0) for w in WEIGHTS],
-        "β (α = 0)": [gap(0, w) for w in WEIGHTS],
-    }
-
-
-def cue_value(
-    chance_rows: Sequence[Record], cue_rows: Sequence[Record]
-) -> tuple[dict[float, Interval], dict[str, dict[float, Interval]]]:
-    """The expert's value and step-1 waits by cue accuracy, on expert-present episodes."""
-    value: dict[float, Interval] = {}
-    waits: dict[str, dict[float, Interval]] = {"inferred": {}, "baseline": {}}
-    cases = [(CHANCE, chance_rows, "preference_inferred_a0_b0", "aif_baseline_a0")]
-    cases += [
-        (q, cue_rows, f"preference_inferred_q{q:g}", f"aif_baseline_q{q:g}") for q in CUE_ACCURACIES
-    ]
-    for q, rows, inferred, baseline in cases:
-        present = paper.keep("present")
-        value[q] = gap_band(rows, inferred, baseline, "utility", present)
-        waits["inferred"][q] = level_band(rows, inferred, "waited_first", present)
-        waits["baseline"][q] = level_band(rows, baseline, "waited_first", present)
-    return value, waits
-
-
-def accuracy_is(level: float) -> Keep:
-    return lambda row: float(row["truth_expert_cue_accuracy"]) == level
-
-
-def beta_cost_curves(rows: Sequence[Record]) -> dict[float, tuple[np.ndarray, np.ndarray]]:
-    """Cumulative utility difference by episode, within the inferred-reliability learner."""
-    levels = sorted({float(r["truth_expert_cue_accuracy"]) for r in rows})
-    return {
-        level: gap_curve(
-            rows,
-            "reliability_inferred_b1",
-            "reliability_inferred_b0",
-            "cumulative_utility",
-            "all",
-            also=accuracy_is(level),
-        )
-        for level in levels
-    }
-
-
-def figure_seeking(results: paper.Results, out: Path) -> Path:
-    value, waits = cue_value(
-        results.episodes("world_learning/main_bonus_off"),
-        results.episodes("world_learning/learner_cues"),
+def wrong_accuracy(numbers: Numbers) -> Figure:
+    """Points above the solitary learner by assumed accuracy of the cue, one panel per true one."""
+    panels = (
+        ("foraging", 70, (("full", "full", 70), ("true_belief", "true_belief", 100))),
+        (
+            "expert_accuracy_100",
+            100,
+            (("assumes_70", "full", 70), ("assumes_100", "true_belief", 100)),
+        ),
     )
-    figure, axes = plt.subplots(2, 2, figsize=(FIGURE_WIDTH, 4.7))
-    draw_expert_value(axes[0, 0], value)
-    draw_first_waits(axes[0, 1], waits)
-    draw_weights(axes[1, 0], weight_curves(results.episodes("world_learning/alpha_beta")))
-    draw_beta_cost(
-        axes[1, 1], beta_cost_curves(results.episodes("world_learning/expert_reliability"))
+    figure = _figure(2.4)
+    axes = figure.subplots(1, 2, sharey=True)
+    for ax, (config, true, cells) in zip(axes, panels):
+        for x, (agent, look, assumed) in enumerate(cells):
+            group = f"agent={agent}-solitary,true={true},assumed={assumed}"
+            value = numbers.get(config, "survived", group)
+            shown = replace(LEARNERS[look], filled=assumed == true)
+            _points(ax, shown, [x], [value], joined=False)
+        ax.set_xticks(range(len(cells)), [f"{assumed}%" for _, _, assumed in cells])
+        ax.set_xlim(-0.5, len(cells) - 0.5)
+        ax.set_title(f"Expert's cue is correct {true}% of the time")
+        ax.set_xlabel("Learner assumes")
+        ax.axhline(0, color=MUTED, linewidth=0.8)
+        ax.grid(axis="y")
+    axes[0].set_ylabel(ABOVE_SOLITARY)
+    _legend(
+        figure,
+        (
+            Learner("assumption true", INK, "o"),
+            Learner("assumption wrong", INK, "o", filled=False),
+        ),
+        2,
+        line=False,
     )
-    learner_legend(figure, WORLD_LABELS, ("inferred", "baseline"), y=1.0, loc="upper center")
-    for ax, letter in zip(axes.flat, "abcd"):
-        panel_label(ax, letter)
-    figure.tight_layout(w_pad=1.6, h_pad=1.8, rect=(0, 0, 1, 0.94))
-    return save(figure, out / "fig3_seeking.pdf")
+    return figure
 
 
-# --- Fig. 5 (fig4_acquisition_use): task utility ---------------------------------------------------------------------
+def choosing_looks(numbers: Numbers) -> Figure:
+    """Reading the expert's wants and finding food, by the number of looks."""
+    looks = (1, 2, 3)
+    figure = _figure(2.8)
+    axes = figure.subplots(1, 2)
+    for ax, (quantity, title, references) in zip(axes, CHOOSING_PANELS):
+        ends: dict[str, float] = {}
+        drawn: list[Value] = []
+        for offset, agent in zip((-0.04, 0.04), LOOKERS):
+            values = [_chosen(numbers, quantity, agent, n) for n in looks]
+            _points(ax, LEARNERS[agent], [n + offset for n in looks], values)
+            ends[agent] = values[-1][0]
+            drawn += values
+        for index, agent in enumerate(references):
+            value = _chosen(numbers, quantity, agent, 0)
+            look = LEARNERS[agent]
+            ax.hlines(value[0], 0.8, 3.2, color=look.color, linestyle=look.line, linewidth=1)
+            ax.vlines(3.25 + 0.08 * index, value[1], value[2], color=look.color, linewidth=1)
+            ax.plot(3.25 + 0.08 * index, value[0], color=look.color, marker=look.marker)
+            ends[agent] = value[0]
+            drawn.append(value)
+        low = 5 * (min(v[1] for v in drawn) // 5) - 5
+        high = min(103, 10 * (max(v[2] for v in drawn) // 10) + 13)
+        ax.set_ylim(low, high)
+        _end_labels(ax, 3.55, ends, (high - low) * 0.075)
+        ax.set_xlim(0.75, 5.3)
+        ax.set_xticks(list(looks))
+        ax.set_xlabel("Looks")
+        ax.set_title(title)
+        _grid_under_data(ax, 0.75, 3.45)
+    return figure
 
-BUDGETS = (("main_bonus_off", "9 steps"), ("longer_episodes_bonus_off", "12 steps"))
-LEARNER = "preference_inferred_a0_b0"
 
-
-def draw_joint_gaps(
-    ax: Axes,
-    gaps: Mapping[str, Sequence[Interval]],
-    title: str,
-    ylabel: str,
-    dys: Sequence[float] = (7, -7),
-    styles: Mapping[str, Mapping[str, str]] | None = None,
-) -> None:
-    """Joint minus a control, utility per expert-present episode, by episode budget.
-
-    One series per entry of ``gaps``, offset side by side; ``styles`` maps a label to its colour
-    and marker (default: the neutral ``SERIES``).
-    """
-    reference_line(ax, 0.0)
-    xs = np.arange(len(BUDGETS))
-    shifts = 0.16 * (np.arange(len(gaps)) - (len(gaps) - 1) / 2)
-    for index, (label, shift) in enumerate(zip(gaps, shifts)):
-        style = styles[label] if styles else None
-        draw_series(ax, xs + shift, np.array(gaps[label]), index, label, dys[index], style)
-    ax.set_xticks(xs, [text for _, text in BUDGETS])
-    ax.set_xlim(-0.4, len(BUDGETS) - 0.1)
-    ax.margins(y=0.15)
-    style_axis(ax, title, "episode budget", ylabel)
-
-
-def joint_gaps(
-    results: paper.Results, control: str, subsets: Mapping[str, str]
-) -> dict[str, list[Interval]]:
-    """{series label: [interval per budget]} of the joint learner minus ``control``."""
-    rows = [results.episodes(paper.wl(folder)) for folder, _ in BUDGETS]
-    return {
-        label: [
-            gap_band(r, LEARNER, control, "utility", paper.keep(f"present+{subset}")) for r in rows
+def eaten_by_step(numbers: Numbers) -> Figure:
+    """The share of episodes in which the learner has eaten by each step."""
+    learners = ("full", "mind_only", "true_belief", "egocentric", "solitary")
+    steps = range(1, 10)
+    figure = _figure(2.8)
+    ax = figure.subplots()
+    ends = {}
+    for index, agent in enumerate(learners):
+        values = [
+            numbers.get("foraging", "eaten_by_step", f"agent={agent},step={step}") for step in steps
         ]
-        for label, subset in subsets.items()
-    }
+        _points(ax, LEARNERS[agent], [step + 0.06 * (index - 2) for step in steps], values)
+        ends[agent] = values[-1][0]
+    ax.set_ylim(-3, 100)
+    ax.set_xlim(0.7, 11.8)
+    ax.set_xticks(list(steps))
+    ax.set_xlabel("Step of the episode")
+    ax.set_ylabel("Has eaten its food (%)")
+    _grid_under_data(ax, 0.7, 9.3)
+    _end_labels(ax, 9.45, ends, 7.0)
+    return figure
 
 
-def draw_utility_by_goal(ax: Axes, rows: Sequence[Record], goal: str, show_ylabel: bool) -> None:
-    """E6: utility by episode for one expert goal (expert-present episodes), α = β = 0 learners."""
-    for key, agent in (
-        ("baseline", "aif_baseline_a0"),
-        ("true_belief", "true_belief_a0_b0"),
-        ("inferred", LEARNER),
-    ):
-        xs, stats = level_curve(rows, agent, "utility", f"present+{goal}", 4)
-        draw_curve(ax, xs, stats, key)
-    style_axis(
-        ax, f"{goal.capitalize()} expert, 9 steps", "episode", "utility" if show_ylabel else ""
+def other_experts_all(numbers: Numbers) -> Figure:
+    """Every learner's points above the solitary learner beside each kind of expert."""
+    learners = ("full", "true_belief", "egocentric", "no_look_ahead")
+    experts = (
+        ("foraging", "core expert", "agent={}-solitary,expert=all,expert_cue=all", learners),
+        ("expert_smells_food", "senses its food", "agent={}-solitary,expert=all", learners),
+        ("expert_ignores_food", "ignores food", "agent={}-solitary,expert=all", learners),
+        ("expert_scripted", "scripted expert", "agent={}-solitary,expert=all", learners[:3]),
     )
-
-
-def figure_acquisition_use(results: paper.Results, out: Path) -> Path:
-    figure, axes = plt.subplots(2, 2, figsize=(FIGURE_WIDTH, 4.7))
-    draw_joint_gaps(
-        axes[0, 0],
-        joint_gaps(
-            results,
-            "aif_baseline_a0",
-            {"all experts": "all", "red expert": "red", "blue expert": "blue"},
-        ),
-        "Joint inference − independent",
-        "utility gain per episode",
-        dys=(0, 8, -8),
-        styles=GOAL_STYLES,
-    )
-    draw_joint_gaps(
-        axes[0, 1],
-        joint_gaps(
-            results,
-            "true_belief_a0_b0",
-            {"false belief": "false_belief", "true belief": "true_belief"},
-        ),
-        "Joint inference − informed expert",
-        "",
-        dys=(7, -9),
-    )
-    main = results.episodes("world_learning/main_bonus_off")
-    draw_utility_by_goal(axes[1, 0], main, "red", show_ylabel=True)
-    draw_utility_by_goal(axes[1, 1], main, "blue", show_ylabel=False)
-    learner_legend(figure, WORLD_LABELS, y=1.0, loc="upper center")
-    for ax, letter in zip(axes.flat, "abcd"):
-        panel_label(ax, letter)
-    figure.tight_layout(w_pad=1.6, h_pad=1.8, rect=(0, 0, 1, 0.94))
-    return save(figure, out / "fig4_acquisition_use.pdf")
-
-
-def draw_paper_figures(results: paper.Results, out: Path) -> list[Path]:
-    """Write Figs. 4 to 6 (``fig2_*``, ``fig3_*``, ``fig4_*``) as PDF into ``out``."""
-    return [
-        figure_social_inference(results, out),
-        figure_seeking(results, out),
-        figure_acquisition_use(results, out),
+    rows = [
+        [
+            (LEARNERS[agent], numbers.get(config, "survived", group.format(agent)))
+            for agent in agents
+        ]
+        for config, _, group, agents in experts
     ]
+    group = "agent={}-solitary,expert=all"
+    rows.append(
+        [
+            (look, numbers.get("expert_horizon_3", "survived", group.format(agent)))
+            for agent, look in (
+                *((agent, LEARNERS[agent]) for agent in learners),
+                ("told_look_ahead", TOLD_LOOK_AHEAD),
+            )
+        ]
+    )
+    figure = _figure(3.6)
+    ax = figure.subplots()
+    _dot_rows(ax, rows, spacing=0.19)
+    _name_rows(ax, [*(name for _, name, _, _ in experts), "plans 3 steps ahead"])
+    _rules(ax, len(rows))
+    _zero(ax)
+    ax.set_xlabel(f"{ABOVE_SOLITARY} in finding food")
+    _legend(figure, (*_looks(learners), TOLD_LOOK_AHEAD), 3, line=False)
+    return figure
+
+
+def robustness(numbers: Numbers) -> Figure:
+    """The points above the solitary learner in each supplementary config, beside the main task."""
+    learners = ("full", "mind_only", "true_belief", "egocentric")
+    main = "agent={}-solitary,expert=all,expert_cue=all"
+    other = "agent={}-solitary,expert=all"
+    configs = (
+        ("foraging", "main task", main, learners),
+        ("all_layouts", "all 72 layouts", other, learners),
+        ("food_2", "food worth 2 nats", other, learners),
+        ("food_8", "food worth 8 nats", other, learners),
+        ("steps_8", "8 steps per episode", other, learners),
+        ("unexplained_5pct", "5% unexplained actions", other, learners),
+        (
+            "learner_accuracy_70",
+            "own cue correct 70%",
+            "agent={}-solitary,prior=70,expert=all",
+            learners[:1],
+        ),
+    )
+    figure = _figure(3.6)
+    ax = figure.subplots()
+    rows = [
+        [
+            (LEARNERS[agent], numbers.get(config, "survived", group.format(agent)))
+            for agent in agents
+        ]
+        for config, _, group, agents in configs
+    ]
+    _dot_rows(ax, rows)
+    _name_rows(ax, [name for _, name, _, _ in configs])
+    _rules(ax, len(rows))
+    _zero(ax)
+    ax.set_xlabel(f"{ABOVE_SOLITARY} in finding food")
+    _legend(figure, _looks(learners), 2, line=False)
+    return figure
+
+
+FIGURES: tuple[Callable[[Numbers], Figure], ...] = (
+    # main
+    reading,
+    finding_food,
+    gain,
+    choosing,
+    other_experts,
+    # appendix
+    gain_all,
+    wrong_accuracy,
+    choosing_looks,
+    eaten_by_step,
+    other_experts_all,
+    robustness,
+)
+
+
+def write_figures(paper: Path, out: Path) -> list[Path]:
+    """Draw every figure from ``paper`` into ``out``; nothing is written if a row is missing."""
+    numbers = Numbers(paper)
+    with rc_context(STYLE):
+        drawn = [(function.__name__, function(numbers)) for function in FIGURES]
+        out.mkdir(parents=True, exist_ok=True)
+        written = []
+        for name, figure in drawn:
+            for suffix in ("pdf", "png"):
+                path = out / f"{name}.{suffix}"
+                figure.savefig(path, dpi=250)
+                written.append(path)
+    return written

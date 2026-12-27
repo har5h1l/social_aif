@@ -1,0 +1,42 @@
+# The expert looks 3 steps ahead. *told_look_ahead* is told that; the others take it to look 9
+# steps ahead, as they do themselves, and are the learners of the same name in foraging.toml.
+base = "foraging.toml"
+
+[analysis]
+part = "4"
+right = "told_look_ahead"
+
+[expert]
+horizon = 3
+
+[[agents]]
+name = "told_look_ahead"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+expert_horizon = 3
+
+[[agents]]
+name = "full"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "true_belief"
+kind = "explains"
+preference = "inferred"
+accuracy = 1.0
+
+[[agents]]
+name = "egocentric"
+kind = "explains"
+preference = "equal"
+accuracy = 0.7
+
+[[agents]]
+name = "no_look_ahead"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+foresee_expert = false

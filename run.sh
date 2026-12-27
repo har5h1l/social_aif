@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# Reproduce the paper from a fresh clone. Every step only calls the scripts in scripts/.
+# Check the code and run the experiments. Every step only calls the scripts in scripts/.
 #
-#   ./run.sh check         install, run the checks, smoke-run paper and diagnostic configs and reproduction probes (about 10 minutes)
-#   ./run.sh paper         numbers, tables and manuscript Figs. 4–6 from the run sets in results/paper/data/
-#                          (about 3 minutes; needs the full runs, made by `reproduce-paper`)
-#   ./run.sh reproduce-paper  every paper run set and reproduction probe at full scale, their analyses, then the
-#                          paper (about 170 CPU-hours in all, so about two days at 4 workers)
-#   ./run.sh diagnostics   the diagnostic run sets at full scale (about 18 CPU-hours)
+#   ./run.sh check             install, run the tests and static checks
+#   ./run.sh smoke             every paper and supplementary config at smoke scale, then the analysis
+#   ./run.sh reproduce-paper   the same at full scale (5,000 seeds), in results/: everything the paper reports
+#   ./run.sh paper             only the analysis: derived tables, reported numbers and figures from results/
 #
-# WORKERS=8 ./run.sh reproduce-paper   sets the processes per run set (default 4).
-# Rerunning resumes: finished runs are skipped. Runs are deterministic (named random streams), so
-# a rerun with the same code gives the same tables, and `paper.py --check` compares the numbers
-# with the values recorded in tests/references/paper_numbers.csv.
+# Rerunning resumes: finished blocks of seeds are skipped.
+# WORKERS=8 sets how many processes run at once (default 4).
+# RESULTS=<folder> changes where results are read and written (default results).
 set -euo pipefail
 cd "$(dirname "$0")"
 
 WORKERS="${WORKERS:-4}"
+RESULTS="${RESULTS:-results}"
 PY=(uv run python)
 
 install() {
@@ -23,65 +21,48 @@ install() {
 }
 
 checks() {
-    uv run pytest
+    printf '%s\n' tests/test_*.py | xargs -P "$WORKERS" -I{} uv run pytest -q {}
     uv run black --check src scripts tools tests
     uv run isort --check-only src scripts tools tests
     uv run mypy src scripts tools
     uv run python -m compileall -q src scripts tools tests
 }
 
-# run <label> <scale>: every config of one label at one scale.
+# run <scale>: every paper config, then every supplementary one, each with WORKERS blocks of seeds at once.
 run() {
-    for config in configs/"$1"/*/*.toml; do
-        "${PY[@]}" scripts/run.py --config "$config" --scale "$2" --workers "$WORKERS"
+    for config in configs/paper/*.toml configs/supplementary/*.toml; do
+        "${PY[@]}" scripts/run.py --config "$config" --scale "$1" --output-root "$RESULTS" \
+            --workers "$WORKERS"
     done
 }
 
-# analyze <folder>...: summary tables of each run set.
+# analyze <root>: rebuild the derived tables, every reported number and the figures from <root>.
 analyze() {
-    for folder in "$@"; do
-        "${PY[@]}" scripts/analyze.py "$folder"
-    done
-}
-
-# probes <world-learning folder> [retained options]: the three probes the paper reads.
-probes() {
-    local world=$1
-    shift
-    "${PY[@]}" scripts/probe.py retained "$world/main" --workers "$WORKERS" "$@"
-    "${PY[@]}" scripts/probe.py first_action "$world/main_bonus_off" \
-        --agents preference_inferred_a0_b0 --workers "$WORKERS"
-    "${PY[@]}" scripts/probe.py first_action "$world/learner_cues" \
-        --agents preference_inferred_q0.6 preference_inferred_q0.8 preference_inferred_q0.95 \
-        --workers "$WORKERS"
+    "${PY[@]}" scripts/paper.py --root "$1" --workers "$WORKERS"
+    "${PY[@]}" scripts/figures.py --root "$1"
 }
 
 case "${1:-}" in
     check)
         install
         checks
-        run paper smoke
-        run diagnostics smoke
-        analyze results/smoke/*/*/
-        probes results/smoke/world_learning --checkpoints 2 4
+        ;;
+    smoke)
+        printf '%s\n' configs/paper/*.toml configs/supplementary/*.toml |
+            xargs -P "$WORKERS" -I{} \
+                uv run python scripts/run.py --config {} --scale smoke --output-root "$RESULTS"
+        analyze "$RESULTS/smoke"
         ;;
     paper)
-        "${PY[@]}" scripts/paper.py --check
+        analyze "$RESULTS"
         ;;
     reproduce-paper)
         install
-        run paper full
-        probes results/paper/data/world_learning
-        analyze results/paper/data/*/*/
-        "${PY[@]}" scripts/paper.py --check
-        ;;
-    diagnostics)
-        install
-        run diagnostics full
-        analyze results/diagnostics/data/*/*/
+        run full
+        analyze "$RESULTS"
         ;;
     *)
-        sed -n '2,14p' "$0"
+        sed -n '2,12p' "$0"
         exit 2
         ;;
 esac

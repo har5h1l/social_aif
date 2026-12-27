@@ -1,125 +1,156 @@
-"""The project Agent: a native pymdp Agent plus persistent knowledge about preferences.
+"""What every agent does each step, and the forager: the expert and the solitary learner.
 
-In preference learning every choice is option-level: from the hub an agent takes the path to
-red, the path to blue, or stays. The native model has states (hub, ate red, ate blue, stayed),
-an identity likelihood, one control factor with the three options, and preferences C equal to
-the option values U on the outcome states. With state information gain off, native policy
-inference returns neg-EFE = U and q(option) = softmax(gamma * U): the analytical choice law.
-
-``preference_log_mass`` is the persistent knowledge (log posterior over the preference grid) that
-carries across episodes. Within-episode beliefs live in the loop, and D is never overwritten.
+``Agent`` names the steps as pymdp does. ``Forager`` is the one that watches nobody: pymdp updates
+its belief with the arrays of its ``Model``, and it looks up the planner's values for that belief.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass, replace
+from functools import lru_cache
 from typing import Any, cast
 
 import equinox as eqx
 import jax
 import numpy as np
 from jax import numpy as jnp
-from numpy.typing import ArrayLike, NDArray
-from pymdp.agent import Agent as NativeAgent
+from pymdp.agent import Agent as PymdpAgent
+
+from social_learning.env import ACTIONS, NO_CUE, Layout, Observation
+from social_learning.maths import choose, softmax
+from social_learning.model import CELL, MAP, Floats, Model, Traits, forager_model
+from social_learning.planning import action_values, knowledge
 
 jax.config.update("jax_enable_x64", True)  # type: ignore[no-untyped-call]
 
-_STATES = 4  # hub, ate red, ate blue, stayed
+
+class Agent:
+    """One agent in a sequence of episodes. In each: ``begin`` on the layout, start from ``prior``, then
+    ``infer_states``, ``infer_policies``, ``sample_action`` and ``update_empirical_prior`` at every
+    step, and ``learn`` at the end. Agents never change: each method returns a new agent or belief.
+    """
+
+    def begin(self, layout: Layout) -> Any:
+        """The same agent on another layout."""
+        raise NotImplementedError
+
+    def prior(self) -> Any:
+        """The belief before the first observation."""
+        raise NotImplementedError
+
+    def infer_states(self, observation: Observation, prior: Any) -> Any:
+        """The belief after an observation."""
+        raise NotImplementedError
+
+    def infer_policies(self, belief: Any) -> tuple[Floats, Floats]:
+        """Action probabilities, and action values (minus expected free energy)."""
+        raise NotImplementedError
+
+    def sample_action(self, q_pi: Floats, rng: np.random.Generator) -> int:
+        return choose(q_pi, rng.random())
+
+    def update_empirical_prior(self, action: int, belief: Any) -> Any:
+        """The belief about the next hidden states. Unchanged when only fixed things are hidden."""
+        return belief
+
+    def learn(self, belief: Any) -> Any:
+        """The agent for the next episode, with what this one taught it. By default nothing."""
+        return self
 
 
-def _option_arrays() -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
-    likelihood = np.eye(_STATES)
-    transitions = np.zeros((_STATES, _STATES, 3))
-    for option in range(3):
-        transitions[1 + option, 0, option] = 1.0
-        for outcome in range(1, _STATES):
-            transitions[outcome, outcome, option] = 1.0
-    hub = np.eye(_STATES)[0]
-    return likelihood, transitions, hub
+@dataclass(frozen=True)
+class Belief:
+    """A forager's belief: pymdp's ``qs``, the cue it started from, and the steps left."""
+
+    qs: list[jax.Array]
+    steps_left: int = 0
+    cue: int = NO_CUE
+
+    @property
+    def maps(self) -> Floats:
+        """q(map)."""
+        return np.asarray(self.qs[MAP], dtype=np.float64).reshape(-1)
+
+    @property
+    def cell(self) -> int:
+        return int(np.argmax(self.qs[CELL]))
+
+    @property
+    def known(self) -> int:
+        """The state of knowledge. pymdp clips, which leaves about 1e-15 on maps ruled out."""
+        return knowledge(self.maps > 1e-9)
 
 
-class Agent(NativeAgent):  # type: ignore[misc]
-    """Native pymdp Agent with persistent preference knowledge."""
+@dataclass(frozen=True)
+class Forager(Agent):
+    """The expert and *alone*."""
 
-    preference_log_mass: NDArray[np.float64] | None
+    model: Model
+    pymdp: PymdpAgent
 
-    def __init__(
-        self,
-        *,
-        preference_log_mass: NDArray[np.float64] | None = None,
-        **native: Any,
-    ) -> None:
-        super().__init__(**native)
-        object.__setattr__(self, "preference_log_mass", preference_log_mass)
+    def begin(self, layout: Layout) -> Forager:
+        return forager(layout, self.model.wants, self.model.traits)
 
-    @classmethod
-    def options(
-        cls,
-        utilities: ArrayLike,
-        *,
-        gamma: float,
-        stochastic: bool = False,
-        preference_log_mass: NDArray[np.float64] | None = None,
-    ) -> Agent:
-        """Option-level agent whose C makes neg-EFE of (red, blue, stay) equal ``utilities``."""
-        likelihood, transitions, hub = _option_arrays()
-        return cls(
-            A=[jnp.asarray(likelihood)[None]],
-            B=[jnp.asarray(transitions)[None]],
-            C=[jnp.asarray(_preferences(utilities))[None]],
-            D=[jnp.asarray(hub)[None]],
-            policies=jnp.arange(3, dtype=jnp.int32).reshape(3, 1, 1),
-            num_controls=[3],
-            policy_len=1,
-            gamma=gamma,
-            use_utility=True,
-            use_states_info_gain=False,
-            use_param_info_gain=False,
-            use_inductive=False,
-            action_selection="stochastic" if stochastic else "deterministic",
-            sampling_mode="full",
-            preference_log_mass=preference_log_mass,
+    def prior(self) -> Belief:
+        return Belief(self.pymdp.D)
+
+    def infer_states(self, observation: Observation, prior: Belief) -> Belief:
+        seen = (observation.cue, observation.patch, observation.cell, int(observation.finished))
+        return Belief(
+            qs=_infer_states(self.pymdp, [jnp.array([[index]]) for index in seen], prior.qs),
+            steps_left=observation.steps_left,
+            cue=prior.cue if observation.cue == NO_CUE else observation.cue,
         )
 
-    def with_utilities(self, utilities: ArrayLike) -> Agent:
-        """Same agent, preferences C replaced for a new layout or belief (D untouched)."""
-        C = [jnp.asarray(_preferences(utilities))[None]]
-        return cast(Agent, eqx.tree_at(lambda agent: agent.C, self, C))
+    def infer_policies(self, belief: Belief) -> tuple[Floats, Floats]:
+        """Plans to the horizon or the end of the episode."""
+        traits = self.model.traits
+        ahead = traits.ahead(belief.steps_left)
+        table = action_values(self.model.layout, traits)
+        values = table[self.model.wants, belief.cue, ahead - 1, belief.known, belief.cell].copy()
+        return softmax(values, traits.gamma), values
 
-    def with_knowledge(self, log_mass: NDArray[np.float64]) -> Agent:
-        """Same agent with updated persistent preference knowledge."""
-        return cast(
-            Agent,
-            eqx.tree_at(
-                lambda agent: agent.preference_log_mass,
-                self,
-                log_mass,
-                is_leaf=lambda value: value is None,
-            ),
-        )
+    def update_empirical_prior(self, action: int, belief: Belief) -> Belief:
+        actions = jnp.full((1, len(self.pymdp.B)), action)
+        return replace(belief, qs=_predict_states(self.pymdp, actions, belief.qs))
 
-    def option_values(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """Native policy posterior and neg-EFE of (red, blue, stay) at the hub."""
-        q_pi, neg_efe = _infer_at_hub(self)
-        return np.asarray(q_pi, dtype=np.float64)[0], np.asarray(neg_efe, dtype=np.float64)[0]
 
-    def sample_option(self, q_pi: NDArray[np.float64], seed: int) -> int:
-        """Native action sample (stochastic agents) from a seed drawn on a named stream."""
-        key = jax.random.split(jax.random.PRNGKey(seed), 1)
-        return int(
-            np.asarray(self.sample_action(jnp.asarray(q_pi)[None], rng_key=key)).reshape(-1)[0]
-        )
+@lru_cache(maxsize=None)
+def forager(layout: Layout, wants: int, traits: Traits) -> Forager:
+    """One forager per layout, preference and traits. It never changes, so it is built once."""
+    model = forager_model(layout, wants, traits)
+    return Forager(model, _pymdp_agent(model))
+
+
+# ---- pymdp ----
+
+
+def _pymdp_agent(model: Model) -> PymdpAgent:
+    """The model as 64-bit JAX arrays, with one action shared by every factor."""
+    factors = len(model.B)
+    arrays = {
+        name: [jnp.asarray(array, dtype=jnp.float64) for array in getattr(model, name)]
+        for name in "ABCD"
+    }
+    return PymdpAgent(
+        **arrays,
+        A_dependencies=[list(factors) for factors in model.A_dependencies],
+        B_dependencies=[list(factors) for factors in model.B_dependencies],
+        num_controls=[ACTIONS] * factors,
+        policies=jnp.repeat(jnp.arange(ACTIONS)[:, None, None], factors, axis=2),
+        gamma=model.traits.gamma,
+    )
 
 
 @eqx.filter_jit
-def _infer_at_hub(agent: Agent) -> tuple[jax.Array, jax.Array]:
-    """Native ``infer_policies`` at the hub, compiled once for every agent of the same shape.
-
-    Called eagerly, native policy inference builds a new ``lax.scan`` closure per agent, and JAX
-    keeps one compiled copy per closure (about 6 MiB per episode, measured 17 Nov).
-    """
-    return cast(tuple[jax.Array, jax.Array], agent.infer_policies([agent.D[0][:, None, :]]))
+def _infer_states(
+    agent: PymdpAgent, outcomes: list[jax.Array], prior: list[jax.Array]
+) -> list[jax.Array]:
+    """pymdp's state inference, compiled once: new layouts change arrays, not shapes."""
+    return cast(list[jax.Array], agent.infer_states(outcomes, empirical_prior=prior))
 
 
-def _preferences(utilities: ArrayLike) -> NDArray[np.float64]:
-    values = np.asarray(utilities, dtype=np.float64).reshape(3)
-    return np.concatenate(([0.0], values))
+@eqx.filter_jit
+def _predict_states(agent: PymdpAgent, action: jax.Array, qs: list[jax.Array]) -> list[jax.Array]:
+    """pymdp's prediction of the next hidden states after an action, compiled once."""
+    return cast(list[jax.Array], agent.update_empirical_prior(action, qs))

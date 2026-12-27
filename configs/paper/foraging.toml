@@ -1,0 +1,90 @@
+# Foraging beside an unfamiliar expert on an unknown map. The base of the other configs:
+# each states only what differs.
+episode = "foraging"
+
+[analysis]
+part = "2"
+right = "full" # the learner whose assumptions are true
+
+[run]
+root_seed = 0
+seeds_per_block = 50
+episodes_per_run = 6
+steps_per_episode = 9
+
+[scale.smoke] # other seeds than the reported runs, so that nobody looks at those early
+root_seed = 1
+seeds = 50
+
+[scale.full]
+seeds = 5000
+
+[world]
+step_cost = 0.08
+food = 4.0
+all_layouts = false
+
+[expert]
+accuracy = 0.7
+horizon = 9
+precision = 25.0
+
+[learner]
+accuracy = 0.16666666666666666 # its own cue says nothing about the map
+horizon = 9
+precision = 25.0
+social_curiosity = true
+unexplained = 0.01
+
+[[agents]]
+name = "full"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "true_belief"
+kind = "explains"
+preference = "inferred"
+accuracy = 1.0
+
+[[agents]]
+name = "egocentric"
+kind = "explains"
+preference = "equal"
+accuracy = 0.7
+
+[[agents]]
+name = "egocentric_true_belief"
+kind = "explains"
+preference = "equal"
+accuracy = 1.0
+
+[[agents]]
+name = "mind_only"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+actual_accuracy = 0.16666666666666666 # the expert's cue says nothing about the map
+
+[[agents]]
+name = "reaction"
+kind = "reads_reactions"
+
+[[agents]]
+name = "no_look_ahead"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+foresee_expert = false
+
+[[agents]]
+name = "no_social_curiosity"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+social_curiosity = false
+
+[[agents]]
+name = "solitary"
+kind = "alone"

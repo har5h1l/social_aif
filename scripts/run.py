@@ -1,6 +1,6 @@
-"""Run one config at one scale.
+"""Run one config at one scale, or finish a run that was interrupted.
 
-python scripts/run.py --config configs/paper/preference_learning/main.toml --scale smoke --workers 4
+python scripts/run.py --config configs/paper/foraging.toml --scale smoke --workers 8
 """
 
 import argparse
@@ -13,11 +13,9 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--config", required=True)
-    parser.add_argument("--scale", required=True, choices=("smoke", "pilot", "full"))
+    parser.add_argument("--scale", required=True, choices=("smoke", "full"))
     parser.add_argument("--output-root", help="defaults to results/")
-    parser.add_argument(
-        "--workers", type=int, default=1, help="processes running this config's runs at once"
-    )
+    parser.add_argument("--workers", type=int, default=1, help="blocks of seeds simulated at once")
     args = parser.parse_args()
     if args.workers < 1:
         parser.error("--workers must be at least 1")

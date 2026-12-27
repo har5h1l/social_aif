@@ -1,1 +1,1 @@
-"""Saved-data analysis: tables, statistics, figures and GIFs. Never reruns agents."""
+"""Analysis of saved tables: statistics, replays and reported numbers."""

@@ -1,44 +1,129 @@
-# Architecture
+# Code walkthrough
 
 ## Modules
 
-| Module | Responsibility |
+| Module in `src/social_learning/` | Holds |
 | --- | --- |
-| `agent.py` | `Agent`: native pymdp agent with persistent knowledge of the expert's preference; option-level model for preference learning |
-| `inference.py` | Exact log-domain Bayes over hypotheses; `ImpossibleEvidence` |
-| `control.py` | Action selection with random ties from the tie stream; expected information gain |
-| `maths.py` | logsumexp, entropy, prospective information decomposition |
-| `envs/foraging.py` | `Graph` (hub with arms of any length), `ForagingWorld` (positions, slips, eating), map/cue draws, observations |
-| `models/world.py` | World learning: hypotheses, the expert's private belief, joint conditioning |
-| `models/preferences.py` | Preference learning: grid, option values, regimes, the expert observation model, EIG of watching |
-| `planning/si.py` | Planners for the world-learning expert and learner (merge uninformative social symbols) |
-| `planning/search.py` | Project-owned sophisticated-inference search; future choices take the best action (max); a precision gives pymdp's softmax version |
-| `learners.py` | Every agent kind for both tasks, behind one per-episode interface; tie draws are keyed per episode |
-| `loop.py` | Episodes and runs for both tasks; `run_config`; `results_folder` (smoke runs to `results/smoke/`, others to `results/<label>/data/`) |
-| `probes.py` | Replays of a finished world-learning configuration with one change, written inside it at `probes/<probe>/`: retained versus reset (E7), forced first action (E5), hedging and horizon (re-planning single decisions) |
-| `runs.py` | Config loading (the label comes from the config's folder), results folders, per-run atomic writes, resume, named random streams |
-| `analysis/` | `tables` (metrics, contrasts, summary), `records` (common-record prediction, expert-belief check, map recovery), `probes` (analysis, and `run_probe` for `probe.py`), `summary` (`analyze_folder`, for `analyze.py`), `stats`, `paper` (every number the paper quotes, per experiment; `write_paper`, `check_reference`), `figures` (the paper's Figs. 4–6), `animate` (GIFs, `analyze.py --gifs`), `gate` (implementation verification) |
+| `env.py` | The grid, maps and layouts; `World` (one episode's truth), `ForagingEnv` (`reset`, `step`), `Observation` |
+| `model.py` | The generative model: `forager_model` builds A, B, C and D of a forager on a layout; its `Traits` |
+| `maths.py` | Exact log-domain conditioning, `logsumexp`, entropy, softmax, the draw and the best action |
+| `planning.py` | The planner: `plan`, `plan_alone`, and the tabulated `action_values` |
+| `agent.py` | `Agent`, the steps every agent has; `Forager`, the expert and the solitary learner, whose beliefs pymdp updates |
+| `expert_model.py` | The learner's model of the expert: its `Assumptions`, `A_expert` (its policy, read as a likelihood), `B_expert` (where its action leaves it), `imagined_moves`, `glimpse_information` |
+| `social.py` | `SocialLearner`, which explains the expert; and its `SocialBelief` over 72 hypotheses |
+| `baselines.py` | `ReadsReactions` and `CountsColours`, which do not explain the expert's mind |
+| `learners.py` | `make_learner`, which builds any learner from a config entry |
+| `episodes.py` | The episodes (`walk`, `forage`, `watched`, `replay`), the experts that follow a rule, `expert_walk` (the walk of the config's kind of expert), drawing a world (`draw_world`) |
+| `scores.py` | Beliefs scored against the truth, and the rows of the tables |
+| `choosing.py` | The offered maps, which one is watched, the glimpses, and one seed of `choosing` |
+| `loop.py` | One seed of `watching` or `foraging`, one block of seeds, `run_config` |
+| `configs.py` | Reading and saving configs, and the named random streams |
+| `runs.py` | Workers, and saving, merging and loading results |
+| `analysis/` | See below |
 
-## How a step flows (world learning)
+| Module in `analysis/` | Holds |
+| --- | --- |
+| `stats.py` | One value per seed, and bootstrap intervals over seeds |
+| `tables.py` | The numbers of each experiment |
+| `replays.py` | Replaying saved episodes and glimpses, the derived tables, one run step by step |
+| `rules.py` | A learner that knows the rule of a rule-following expert exactly (`knows_rule`), for [`surprise.csv` and `explanations.csv`](results.md#derived-tables) |
+| `paper.py` | Supplementary numbers; writes every reported number |
+| `figures.py` | The figures, drawn from `paper.csv` alone |
 
-1. **Decide.** `loop.world_episode` calls `learner.decide(step)`. The planner,
-   `planning.si.plan_learner`, uses the memoized expert decision model to forecast the expert
-   under each supported hypothesis, then searches over possible observations and actions in
-   `planning.search`. The learner breaks ties using the run’s tie stream.
-2. **Move.** `ForagingWorld.step_learner` and `step_expert` move both agents. The real expert acts
-   on its private belief through the same decision model.
-3. **Observe and update.** The learner observes its local label and the noisy social symbol.
-   `WorldBeliefLearner.observe` calls `models.world.condition_observation`.
-   `preference_inferred` and `true_belief` carry the expert-preference posterior across
-   episodes. When the learner infers cue accuracy, it also carries the conditional
-   distribution of accuracy given preference.
-4. **Record.** Rows go to `steps` and `evaluator`. Truth never enters a learner call.
+The scripts only parse arguments: `run.py` simulates, `analyze.py` prints one config's numbers or
+replays one run, `paper.py` writes all numbers, and `figures.py` draws the figures
+(`--root` is where `paper.csv` is; `--out` defaults to `<root>/figures/`). `tools/launch.py` caps time
+and memory.
+
+## Where A, B, C and D are used
+
+`forager_model(layout, wants, traits)` is the only place that writes the arrays. Expert and learner
+have the same ones, apart from what they want and their `Traits`. Everything else reads them:
+
+| Reader | Reads | For |
+| --- | --- | --- |
+| `Forager` | A, B, D | pymdp updates the beliefs of the forager expert and the solitary learner |
+| `planning.py` | A, B, C, D | where actions lead, what a patch shows, what feeds, what it is worth |
+| `expert_model.py` | B, and the action values | the policy of the assumed expert, and where its actions lead |
+| `SocialLearner`, `ReadsReactions` | A, D | what the learner's own cue and patch say about the map |
+
+For the learner, the expert's action is one more observation. `A_expert[action, h]` is its likelihood
+under hypothesis `h` = (what the expert wants, the map, the map its cue shows).
+
+## What is pymdp's and what is ours
+
+pymdp updates the beliefs of the forager expert and the solitary learner (in 64-bit). The experts that
+[follow a rule](tasks.md#experts-that-follow-a-rule) are plain functions in `episodes.py`: they are
+not pymdp agents, hold no beliefs and do not plan. The planner, the softmax draw and the learner's
+belief about the expert are our own code. The planner is sophisticated inference. We wrote it because
+pymdp has no agent that models another agent, and its planner cannot look 9 steps ahead in this task.
+As in pymdp, future choices are averaged over the agent's softmax. The one difference: pymdp has no
+mask, so it counts a blocked move as one more way to stay, and our planner leaves it out.
+
+## One planner
+
+The expert ignores the learner. So what the learner will have seen of the expert after `j` steps does
+not depend on where it walks. The planner works backward over three things: the expert's actions so
+far, which patches the learner will have checked, and its cell. An agent with nobody to watch is the
+case with one possible sequence of expert actions. Values include the information a step is expected
+to give; a learner with social curiosity also counts the information about the expert.
+
+**Tabulated values.** The forager expert and the solitary learner watch nobody, so their action
+values depend only on a few things. `action_values` computes them once per layout and set of traits.
+It returns a table indexed by the wanted food, the cued map, the steps ahead, what is known about
+the patches, the cell and the action. `Forager.infer_policies` looks its values up there. A learner
+that explains the expert reads the same table for its model of the expert, under all 72 hypotheses
+at once.
+
+**The learner's own plans** are computed at each step with `plan`. They use what each hypothesis says
+the expert will still do. A learner without look-ahead, and the reaction learner, plan as if the expert
+will show nothing more.
+
+**Imagined expert moves** are the expert's best action at each remaining step, under each hypothesis.
+They are computed once for each layout, expert traits, steps left, expert cell, patches it has visited
+and hypotheses under which it has eaten. Every learner and episode that reaches the same state reuses
+them. How those imagined moves split the hypotheses into groups is cached as well.
+
+## How a step flows
+
+In foraging, the expert's whole episode is drawn first (`expert_walk`). Every learner then forages
+beside the same actions (`forage`). All learners that forage have the same method names, so the loop
+does not ask which one it has.
+
+1. `q_pi, values = learner.infer_policies(belief)`: plan.
+2. `action = learner.sample_action(q_pi, rng)`: draw with one uniform number.
+3. `prior = learner.update_empirical_prior(action, belief)`.
+4. `observation = env.step(action, expert_action)`: move; receive the own cell and patch, and the
+   expert's action.
+5. `belief = learner.infer_states(observation, prior)`: condition.
+
+After the episode, `learner.learn(belief)` returns the learner for the next one.
+
+A learner that only watches stays at the start. `watched` builds what it sees, and `replay` passes
+that through it.
+
+## How a `choosing` seed flows
+
+`choosing.simulate_choosing_seed`:
+
+1. Draw one new world and the expert's walk on it.
+2. For a learner that `watches`, take the glimpses (`watch_maps`). The learner is told the offered
+   maps. For each glimpse, it picks one of the offers: the one with the most `glimpse_information`
+   (`chosen`) or any (`random`). The expert walks on that map with a new cue, and the learner sees
+   its first moves.
+3. The learner forages the new world once after each number of glimpses. Only what it learned about
+   what the expert wants carries over.
+4. A learner that does not watch forages the new world once. A learner with `preference = "given"` is
+   first told what the expert wants.
+
+All learners forage beside the same expert moves and share the stream for their own choices.
 
 ## Rules
 
-- **Validation** happens only at boundaries: config load, saved-data load, environment input. The
-  one exception is genuine scientific failure (impossible evidence, float32 support loss,
-  incomplete native trees).
-- **Caches** live on immutable objects or behind pure functions. The expert's decision model, for example, is
-  memoized by the expert’s private state.
-- **Randomness** comes only from named streams `stream_rng(root_seed, key, channel)`.
+- **Information separation.** A learner receives an `Observation`, never a `World`. The exception by
+  design is `told`, above. The loop scores beliefs against the truth when it writes the tables.
+- **Exact inference.** Impossible evidence raises `ImpossibleEvidence`. There is no probability floor
+  (the [share for unexplained actions](framework.md#an-imperfect-explanation) is part of the model).
+- **Randomness** comes only from `configs.stream_rng(root_seed, key, channel)`. All learners share the
+  streams for their choices, so two learners with the same beliefs act alike.
+- **Validation** happens at config, data and environment boundaries.

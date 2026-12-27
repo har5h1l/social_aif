@@ -1,0 +1,28 @@
+# Watching an expert on a known map. Can the learner say what it wants and does next?
+base = "foraging.toml"
+episode = "watching"
+
+[analysis]
+part = "1"
+
+[run]
+episodes_per_run = 1
+
+[learner]
+accuracy = 1.0 # it is told the map
+
+[[agents]]
+name = "full"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "true_belief"
+kind = "explains"
+preference = "inferred"
+accuracy = 1.0
+
+[[agents]]
+name = "frequency"
+kind = "counts_colours"

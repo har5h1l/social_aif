@@ -1,0 +1,9 @@
+# The expert has no cue: it walks to one random cell after another and never eats.
+base = "foraging.toml"
+learners = ["full", "true_belief", "egocentric", "no_look_ahead", "solitary"]
+
+[analysis]
+part = "4"
+
+[expert]
+kind = "ignores_food"

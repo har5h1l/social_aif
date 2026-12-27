@@ -1,1 +1,1 @@
-"""Native pymdp implementation of the SocialLearning study program."""
+"""One foraging task in which a learner explains an expert."""

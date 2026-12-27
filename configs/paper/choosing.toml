@@ -1,0 +1,45 @@
+# Watch the expert on a known map, chosen or not, then forage beside it on a new one.
+base = "foraging.toml"
+episode = "choosing"
+
+[analysis]
+part = "3"
+right = "curious"
+
+[run]
+episodes_per_run = 1
+
+[choosing]
+glimpses = 3
+steps_per_glimpse = 3 # the expert's moves seen on the picked map
+maps_offered = 4
+
+[[agents]]
+name = "curious"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+watches = "chosen"
+
+[[agents]]
+name = "random_pick"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+watches = "random"
+
+[[agents]]
+name = "never_watched"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "told_wants"
+kind = "explains"
+preference = "given"
+accuracy = 0.7
+
+[[agents]]
+name = "solitary"
+kind = "alone"

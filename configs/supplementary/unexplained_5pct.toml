@@ -1,0 +1,9 @@
+# Robustness: the learner gives 5% instead of 1% to what its explanation does not cover.
+base = "../paper/foraging.toml"
+learners = ["full", "mind_only", "true_belief", "egocentric", "solitary"]
+
+[analysis]
+part = "supplementary"
+
+[learner]
+unexplained = 0.05

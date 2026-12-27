@@ -1,170 +1,179 @@
 # Experiments
 
-Use this page to find the configurations and comparisons behind the paper. E1–E11 and E18 are
-the experiment IDs used by the analysis. E7 (retained knowledge) and E11 (expert departure)
-are additional analyses in the companion. E8 (preference adjustment) is reported in the main Results section.
-The manuscript groups results by attribution, behavioral prediction, environmental inference,
-and task utility.
+The paper has one [task](tasks.md) and four experiments. Each uses one or more configs from
+[`configs/`](../configs/README.md).
 
-All configs share the root seed 20261116, so runs pair by seed across configs of the same
-task and world. Several configurations retain a reference learner with matching settings
-to verify agreement across configurations.
+| Experiment | Question | Map | Configs |
+| --- | --- | --- | --- |
+| 1. Understanding someone | What does the expert want, even when it is mistaken? | known | `watching` |
+| 2. Learning about the world through them (main) | Does explaining the expert help the learner find its own food, and how much of that comes from linking the expert's mind to the world? | unknown | `foraging`; `expert_accuracy_100` |
+| 3. Choosing where to watch | Where would the learner watch the expert, and does it help it find food later? | known while watching, then unknown | `choosing` |
+| 4. When they are built differently | The shared structure is wrong. When does explaining still help? | unknown | `expert_smells_food`, `expert_ignores_food`, `expert_horizon_3`; appendix `expert_scripted` |
 
-| Part | # | Question | Task | Configs | Primary contrast |
-| --- | --- | --- | --- | --- | --- |
-| I. Explaining | E1 | Can the learner infer what the expert wants? | Preference learning | `main`; robustness: `mismatched_dynamics`, `noisy_observation`, `precision_overestimated`, `precision_underestimated`, `stochastic` | `dynamics_equal` − `prior`, log score |
-| | E2 | Can it infer what the expert believes, even when the belief is false? | World learning | `main` (common-record replay) | `preference_inferred` − `true_belief`, log score, false-belief episodes |
-| | E3 | What happens when the explanation is wrong? | Preference learning | `mismatched_dynamics`, `nearest_food_expert` | κ error, `dynamics_equal` vs `dynamics_given` |
-| II. Watching | E4 | Does it watch where the information is, and stop when it has learned? | Preference learning | `alpha_beta` | watch rate by β |
-| | E5 | Does it watch when it needs the expert, and not when it does not? | World learning | `learner_cues`, `main_bonus_off`; probe `first_action` | expert's value at own-cue accuracy 0.95 vs chance; first-action move − wait beside the wait rate |
-| III. Using | E6 | Does explaining improve its own choices, and when (goal match, time)? | World learning | `main`, `main_bonus_off`, `longer_episodes`, `longer_episodes_bonus_off` | `preference_inferred` − `true_belief`, utility |
-| | E7 | Does knowledge of the expert pay in later episodes? | World learning | `main`; probe `retained` | retained − reset, utility |
-| | E8 | Does acting on an inferred preference help its own task? | Preference learning | `acquisition_aligned`, `acquisition_misaligned`, `acquisition_mismatched` | ω = 1 − 0, task utility, aligned |
-| IV. Information value | E9 | When do the information terms α and β pay, and when do they cost? | World learning | `alpha_beta`, `longer_episodes_bonus_off` vs `longer_episodes` | α = β = 0 − α = β = 1, utility, blue experts, 12 steps |
-| | E10 | Does information about the expert pay when there is lasting knowledge to learn? | World learning | `expert_reliability` | inferred reliability, β = 1 − β = 0, utility over all 40 episodes |
-| III. Using | E11 | Does what the learner learned from the expert's moves persist after the expert leaves? | World learning | `expert_leaves` | `preference_inferred` − `aif_baseline` and − `copier`, utility after departure |
-| I. Explaining | E18 | Does explaining the expert's moves recover the map? | World learning | `main` (common-record replay) | `preference_inferred` − own evidence (`aif_baseline` filter), log P(true map) at step 6 (secondary: step 9 among episodes that reached it) |
+An assumption about the expert can be wrong in two ways. In Experiments 1 and 2 the shortcut
+learners have the **contents** of the explanation wrong: what the expert wants, or how accurate its
+cue is. In Experiment 4 the **structure** is wrong: the expert does not work as the learner assumes.
 
-Every config above is in `configs/paper/`. `configs/diagnostics/` holds implementation
-checks: `forced_watching` (preference learning, compared with an exact calculation),
-`shared_goal` and `low_cue_accuracy` (world-learning variants).
+The measure of finding food is the share of episodes in which the learner
+[finds its food in time](tasks.md#the-world). The code calls this `survived`.
 
-## Names in the code and in the paper
+In a config, and in `paper.csv`, `part` is the number of the experiment: `1`, `2`, `3`, `4` or
+`supplementary`.
 
-| Configuration task key (`realization`) | Paper |
-| --- | --- |
-| `preference_learning` | Preference learning |
-| `world_learning` | World learning |
+## Configs
 
-| Code (agent key) | Paper |
-| --- | --- |
-| `dynamics_equal` (preference learning) | learner (assumes a shared movement reliability) |
-| `dynamics_given` | known reliability |
-| `prior` | prior predictor |
-| `copier` (preference learning) | conditional logit; copying policy in adoption |
-| `preference_inferred` (world learning) | joint inference |
-| `preference_equal` | fixed goal |
-| `true_belief` | informed expert |
-| `aif_baseline` | independent foraging; "own evidence" when replayed on common records |
-| `copier` (world learning) | imitation |
-| `pooled_counts` | frequency-based predictor |
+There are 14 configs. The usual expert is a forager whose cue is right 70% of the time and that looks
+9 steps ahead. The learners are named as in the paper, with their code names under
+[Learners](#learners).
 
-## Running everything
+| Config in `paper/` | `part` | Expert | Learners |
+| --- | --- | --- | --- |
+| `watching` | 1 | usual | full learner, true-belief learner, frequency learner |
+| `foraging` | 2 | usual | full learner, mind-only learner, true-belief learner, egocentric learner, solitary learner, egocentric true-belief learner, reaction learner, full learner without look-ahead, full learner without social curiosity |
+| `expert_accuracy_100` | 2 | cue always right | *assumes 70%*, *assumes 100%* |
+| `choosing` | 3 | usual | full learner (chosen situation), full learner (random situation), full learner (no observation), learner given the preference, solitary learner |
+| `expert_smells_food` | 4 | [smells its food](tasks.md#experts-that-follow-a-rule) | full learner, true-belief learner, egocentric learner, full learner without look-ahead, solitary learner |
+| `expert_ignores_food` | 4 | [ignores food](tasks.md#experts-that-follow-a-rule) | the same five |
+| `expert_horizon_3` | 4 | looks 3 steps ahead | full learner, full learner told the look-ahead, true-belief learner, egocentric learner, full learner without look-ahead |
 
-Each config runs with `scripts/run.py` and is analyzed with `scripts/analyze.py`
-([running](running.md)). Full runs are computationally expensive; measure time and memory
-first with `tools/launch.py`. A probe replays completed runs with one change and writes to
-`<configuration output>/probes/<probe>/`.
+The solitary learner never sees the expert, so `expert_accuracy_100` and `expert_horizon_3` take it
+from `foraging`.
 
-```bash
-uv run python scripts/probe.py retained results/paper/data/world_learning/main --workers 4
-```
+| Config in `supplementary/` | Question | Setting | Learners |
+| --- | --- | --- | --- |
+| `expert_scripted` | What if the expert follows a simple script? | [scripted](tasks.md#experts-that-follow-a-rule), cue right 70% of the time | the four base learners |
+| `food_2`, `food_8` | What if food is worth less or more? | food worth 2 or 8 nats, for both agents | the four base learners and the mind-only learner |
+| `all_layouts` | Robustness | all 72 layouts | the same five |
+| `steps_8` | Robustness | 8 steps and 8-step look-ahead | the same five |
+| `unexplained_5pct` | Robustness | ε = 0.05 | the same five |
+| `learner_accuracy_70` | Does the expert still help a learner with its own knowledge of the map? | the learner's [own cue](tasks.md#the-learners-own-starting-belief) is right 70% of the time | full learner, solitary learner |
 
-```bash
-uv run python scripts/probe.py first_action results/paper/data/world_learning/main_bonus_off --agents preference_inferred_a0_b0 --workers 4
-```
+The **four base learners** are the full learner, the true-belief learner, the egocentric learner and
+the solitary learner.
 
-```bash
-uv run python scripts/probe.py first_action results/paper/data/world_learning/learner_cues --agents preference_inferred_q0.6 preference_inferred_q0.8 preference_inferred_q0.95 --workers 4
-```
+## Main text and appendix
 
-## Evaluation on common records
-
-For E2, each explanation predicts the social symbol before updating on it, replaying the
-joint-inference learner's records. The symbol is the observed expert position or
-`OUT_OF_VIEW`, with the observation channel applied. The generative models score its log
-probability given the preceding record and the current personal observation. The bounded
-score (`e02.prob.*`) averages the corresponding probabilities over expert-present steps
-within each run. A symbol explained only by channel noise costs many nats on the log scale.
-The bounded score shows how these observations affect mean predicted probability.
-
-E18 (`e18.*`) evaluates three updates on the same records: joint inference, the
-informed-expert model, and the own-evidence filter (`aif_baseline`). All three receive the
-joint-inference learner's personal observations. The first two also receive its social
-symbols. The true map is used by the evaluator to score log P(true map). The primary score
-uses the posterior after step 6, which every expert-present episode of `main` reaches.
-The learner first reaches a patch at step 7 on these records, so through step 6 the
-own-evidence filter remains at its uniform map prior. The secondary score (`e18.last.*`)
-uses the posterior after step 9, the scheduled final step of `main`. Episodes that end
-before step 9 are excluded for all three filters. Step 9 was the original evaluation point.
-The manuscript reports step 6 as primary because it isolates social evidence.
-`e18.n_episodes.all` and `e18.n_episodes.last.all` count the episodes each score covers. A
-per-run mean over the scored episodes gives paired contrasts `preference_inferred` −
-`true_belief`, `preference_inferred` − own evidence and `true_belief` − own evidence, for all,
-false-belief and true-belief episodes in windows all, `0-9` and `30-39`, plus each filter's mean
-P(true map) with its interval.
-
-E9 also gives the eleven (α, β) settings of the joint learner in `alpha_beta` (9-step expert-present episodes, all expert goals): `e09.grid.level.a<α>_b<β>` is the mean utility
-with its interval, and `e09.grid.vs_a0_b0.a<α>_b<β>` the paired contrast against α = β = 0.
-A decimal point in a slug is written `p` (`a0p5_b1p5`).
-
-The E2 belief check comes with `scripts/analyze.py results/paper/data/world_learning/main`
-(`analysis/common_records.csv`; per-row values from `analysis.records.replay`).
-
-## Rebuilding the paper results
-
-One command recomputes every number the paper quotes from the saved runs and probes in
-`results/paper/data/`.
-
-```bash
-uv run python scripts/paper.py
-```
-
-The output goes to `results/paper/`: one folder per experiment (`experiments/e01_preference_inference/`
-… `e11_expert_departure/`, `e18_map_recovery/`), each with a `numbers.csv`, plus `README.md` (the map of experiments to
-the configurations and probes each reads, recorded as they are read), `numbers.csv`, `numbers.tex`,
-`tables/primary.tex` and `figures/fig2_social_inference.pdf`, `fig3_seeking.pdf`,
-`fig4_acquisition_use.pdf` for all experiments together (the manuscript’s Figs. 4, 6 and 5, respectively; manuscript Figs. 1–3 are LaTeX diagrams).
-Fig. 4 shows E3, E1, E2, E18; Fig. 5 shows E6; Fig. 6 shows E5, E9, E10. Figure bands use the
-same per-run means and bootstrap as the numbers. `--experiments e05 e10` rebuilds only those
-experiments (it writes only their folders). Each row has an id (`e05.value.q0p95.all`), the
-quantity, the subset, the episode window, the number of runs, the mean and, for contrasts, a
-95% interval. `numbers.tex` defines `\pn{id}` (the mean) and `\pnci{id}` (the interval), so
-the manuscript never holds a hand-typed number. The shared E2/E18 replay takes about 2.5 minutes (the common-record
-replay and the frequency-based predictor, shared with Fig. 4); the other experiments take seconds
-each.
-
-Conventions (`analysis/paper.py`); each experiment there is a list of comparisons written as
-data (`Contrast`, `Level`) plus a few numbers with their own code:
-
-- **The run is the unit.** A rate or level is the mean within each run, then the mean over
-  runs. A contrast takes each run's mean for both learners over the same kept episodes (a
-  mismatch, or a missing value, is an error) and uses `stats.paired_contrast`: 10,000 bootstrap
-  draws over runs, seeds in string order ("0", "1", "10", …) as in every `analysis/` table,
-  seed 900001.
-- **Windows** are episodes `0-9`, `30-39`, `0-19`, `20-39` or all episodes. **Subsets** are
-  expert-present episodes, the expert's goal (red or blue), false or true initial expert belief,
-  the expert's cue accuracy and the schedule; each is an evaluator fact all learners of a seed
-  share.
-- **Check against the receipts.** `tests/references/paper_numbers.csv` holds the
-  three-decimal numerical reference values. `./run.sh paper` compares the generated results
-  with those values. The test suite also checks them when saved results are available. Rows with a note differ for a stated
-  reason: the receipt pooled episodes instead of averaging runs (E4 watch rates, E6 levels), or
-  it bootstrapped outside `stats.paired_contrast` with another seed order or random seed (means
-  agree; interval endpoints move by at most 0.007).
-
-Configuration outputs read, under `results/paper/data/` (the generated `results/paper/README.md` is the
-authoritative list):
-
-| # | Run sets read |
-| --- | --- |
-| E1 | `preference_learning/main` and the five robustness configs |
-| E2 | `world_learning/main` (replayed) |
-| E3 | `preference_learning/mismatched_dynamics`, `nearest_food_expert`, `main` |
-| E4 | `preference_learning/alpha_beta`, `main` |
-| E5 | `world_learning/learner_cues`, `main_bonus_off`, and their `probes/first_action` |
-| E6 | `world_learning/main`, `main_bonus_off`, `longer_episodes`, `longer_episodes_bonus_off` |
-| E7 | `world_learning/main/probes/retained` |
-| E8 | `preference_learning/acquisition_aligned`, `_misaligned`, `_mismatched` |
-| E9 | `world_learning/alpha_beta`, `longer_episodes`, `longer_episodes_bonus_off` |
-| E10 | `world_learning/expert_reliability` |
-| E11 | `world_learning/expert_leaves` |
-| E18 | `world_learning/main` (replayed) |
-
-## Cross-configuration references
-
-| Configuration | Reference learner | Matching reference |
+| Experiment | Main text | Appendix |
 | --- | --- | --- |
-| `main_bonus_off` | `preference_inferred_a0_b0` | `alpha_beta`'s `preference_inferred_a0_b0` |
-| `learner_cues` | `aif_baseline_a0` (no own cues) | `main_bonus_off`'s `aif_baseline_a0` |
-| `expert_reliability` | `reliability_equal_b0`, `_b1` on seeds with accuracy 0.8; `aif_baseline_a0` on every seed | `alpha_beta`'s `preference_inferred_a0_b0`, `_a0_b1`; `main_bonus_off`'s `aif_baseline_a0` |
+| 1 | full learner, true-belief learner; frequency learner in the same table, split by whether the expert's cue is right | none |
+| 2 | full learner, mind-only learner, true-belief learner, egocentric learner, solitary learner; one sentence on `expert_accuracy_100` | egocentric true-belief learner, reaction learner, full learner without look-ahead, full learner without social curiosity; the table of `expert_accuracy_100` |
+| 3 | one look: full learner (chosen situation, random situation, no observation); solitary learner; learner given the preference as the ceiling | two and three looks |
+| 4 | `expert_smells_food`, `expert_ignores_food`, `expert_horizon_3`: for each, the full learner, its reference and the solitary learner | true-belief learner, egocentric learner and full learner without look-ahead beside each of the three; `expert_scripted` |
+
+The **reference** of Experiment 4 says what full knowledge of an expert would give. For beliefs beside
+an expert that follows a rule, it is a learner that knows the rule exactly
+([`knows_rule`](results.md#derived-tables), in the analysis only). It never forages, so there is no
+reference for finding food beside such an expert. Beside the expert that looks 3 steps ahead, the
+reference is the learner told that look-ahead, for beliefs and for finding food.
+
+## Comparisons
+
+**1. Understanding someone.** All learners watch the same episode, so a difference in prediction
+comes from the explanation. The outcomes are the expert's next action and what it wants. The full
+learner is compared with the true-belief learner, split by whether the expert's cue is right. The
+frequency learner is the simple baseline.
+
+**2. Learning about the world through them.** The learner forages for 6 episodes beside an expert it
+has not met.
+
+- The full learner against the solitary learner, for experts that want the same food as the learner
+  and the other food.
+- The full learner against the mind-only learner. Both
+  [explain the expert's mind alike](framework.md#the-same-moves-the-same-mind-different-worlds) until
+  the expert reaches a patch or the learner checks one, if they start with the same belief about what
+  it wants. Only the full learner lets the cue say something about the map.
+- A 2 x 2 of what is inferred and what is assumed: the full learner, the true-belief learner, the
+  egocentric learner and the egocentric true-belief learner.
+- The reaction learner is a rival that does not explain the expert. The full learner without
+  look-ahead is its fair match.
+- The full learner without social curiosity against the full learner shows what the social term does
+  when the expert is always in view.
+- Outcomes: finding food in time, steps, and beliefs about the expert and the map. They are also
+  split by whether the expert's cue is right. How often the expert finds its own food is a reference.
+- A **same-records** analysis replays the episodes of the full learner through the other belief
+  updates, so that all learners have the same evidence.
+- **A wrong accuracy:** the true accuracy (70 or 100%) against the assumed one. The 70% row comes
+  from `foraging`, where the full learner is *assumes 70%* and the true-belief learner is *assumes
+  100%*. The measures are the cost against the right explanation, the harm against the solitary
+  learner, and how much better the right explanation predicts what the learner saw.
+
+**3. Choosing where to watch.** The learner takes one, two or three
+[looks](tasks.md#choosing-where-to-watch) in known situations. Then it forages for one episode beside
+the same expert on a new map.
+
+- The full learner after looks it chose against the full learner after random looks. One look is the
+  main result.
+- The outcomes are being right about what the expert wants, and finding food in the new episode.
+- The full learner without any look and the solitary learner show what happens without watching. The
+  learner given the preference shows what
+  knowing the expert's wants is worth.
+
+**4. When they are built differently.** The learner forages as in Experiment 2, beside an expert that
+its explanation does not describe.
+
+| Expert | What the learner gets wrong |
+| --- | --- |
+| Smells its food | It takes the expert to have had a cue. It never did |
+| Ignores food | It reads wants and a cue into moves that have neither |
+| Looks 3 steps ahead | The full learner takes it to plan 9 steps ahead |
+| Scripted (appendix) | It takes the expert to plan and to weigh what it may learn |
+
+For each expert the analysis reports four things:
+
+- how surprised the learner is: the log probability of the expert's moves;
+- what watching teaches it about the map: its belief in the true map, in bits;
+- whether it finds its food in time;
+- whether it could notice how the expert is built: a learner that weighs four explanations by how well
+  they predict the moves, and its belief in the right one after 1, 2 and 6 episodes.
+
+The first two come from [`surprise.csv`](results.md#derived-tables), for a learner that only watches.
+The figure shows them after 3 moves, for a learner that is told what the expert wants: on an unknown
+map, watching alone never tells it. The third is for the learner that forages and has to work out
+what the expert wants. For the expert that looks 3 steps
+ahead, the analysis also reports the cost of the wrong look-ahead, as for a wrong accuracy. The last
+comes from [`explanations.csv`](results.md#derived-tables). That learner only watches, and beside the
+scripted expert none of its four explanations is right.
+
+## Learners
+
+The docs use the names of the paper. This table maps them to the code.
+
+| Paper | Code (`name`) | What it assumes or does |
+| --- | --- | --- |
+| full learner | `full` | works out what the expert wants and which cue it got; fixed assumptions are those true of the usual expert |
+| full learner told the look-ahead | `told_look_ahead` (`expert_horizon_3`) | the full learner, told that the expert looks 3 steps ahead |
+| true-belief learner | `true_belief` | the expert's cue is always right, and the expert is sure of it |
+| egocentric learner | `egocentric` | the expert wants red |
+| egocentric true-belief learner | `egocentric_true_belief` | both of the two above |
+| mind-only learner | `mind_only` | the full learner, except that the cue says nothing about the map (`actual_accuracy` = 1/6); it still takes the expert to be 70% sure of its cue (`accuracy` = 0.7) |
+| *assumes 70% / 100%* | `assumes_70`, `assumes_100` | the expert's cue has that accuracy |
+| full learner without look-ahead | `no_look_ahead` | beliefs of the full learner; plans as if the expert will show nothing more |
+| full learner without social curiosity | `no_social_curiosity` | the full learner without the social term |
+| reaction learner | `reaction` | learns from where the expert eats or leaves |
+| frequency learner | `frequency` | the expert wants the colour it has eaten most |
+| solitary learner | `solitary` | has no expert |
+| full learner (chosen situation) (`choosing`) | `curious` | picks the most socially informative situation |
+| full learner (random situation) (`choosing`) | `random_pick` | is given a situation at random |
+| full learner (no observation) (`choosing`) | `never_watched` | forages without watching first |
+| learner given the preference (`choosing`) | `told_wants` | is told what the expert wants; no watching |
+
+The exact rules are in [the task](tasks.md#rules-that-change-numbers).
+
+## Settings and pairing
+
+| Setting | Value |
+| --- | --- |
+| Episode length and look-ahead | 9 steps |
+| Food; step cost | 4 nats; 0.08 nats |
+| Choice precision γ, expert and learner | 25 |
+| Social curiosity, learner only | on (off in the learner without social curiosity) |
+| Accuracy of the expert's cue | 70% |
+| Share for unexplained actions, ε | 0.01 |
+| Episodes | 1 in `watching`, 6 when foraging, 1 after the looks in `choosing` |
+| Looks in `choosing` | 1 to 3; each is 1 of 4 situations and 3 actions watched |
+| Seeds | 50 at smoke scale, 5,000 at full |
+
+A config changes a setting only as its row under [Configs](#configs) says. These settings were chosen
+with exploratory simulations. Full runs use root seed 0 and seeds 0, 1, 2 and so on, so
+learners and configs are paired by seed. Smoke runs use root seed 1. A seed is the unit of every
+interval.

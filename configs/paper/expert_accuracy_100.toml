@@ -1,0 +1,20 @@
+# The expert's cue is always right.
+base = "foraging.toml"
+
+[analysis]
+right = "assumes_100"
+
+[expert]
+accuracy = 1.0
+
+[[agents]]
+name = "assumes_70"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "assumes_100"
+kind = "explains"
+preference = "inferred"
+accuracy = 1.0

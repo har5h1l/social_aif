@@ -13,5 +13,5 @@ dist/
 .DS_Store
 /results/*
 !/results/README.md
-!/results/paper.tar.gz
-!/results/paper.tar.gz.sha256
+!/results/results.tar.gz
+!/results/results.tar.gz.sha256

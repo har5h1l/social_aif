@@ -1,0 +1,10 @@
+# The expert follows a script: it walks to where its cue puts its food, else to the nearest
+# patch that can still hold it. Its cue is right 70% of the time.
+base = "../paper/foraging.toml"
+learners = ["full", "true_belief", "egocentric", "solitary"]
+
+[analysis]
+part = "supplementary"
+
+[expert]
+kind = "scripted"

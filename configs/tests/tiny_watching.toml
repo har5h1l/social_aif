@@ -1,0 +1,42 @@
+# A tiny run of watching on a known map.
+episode = "watching"
+
+[analysis]
+part = "1"
+right = "full"
+
+[run]
+root_seed = 7
+seeds_per_block = 2
+episodes_per_run = 2
+steps_per_episode = 9
+
+[scale.smoke]
+seeds = 4
+
+[world]
+step_cost = 0.08
+food = 4.0
+all_layouts = false
+
+[expert]
+accuracy = 0.7
+horizon = 9
+precision = 25.0
+
+[learner]
+accuracy = 1.0 # it is told the map
+horizon = 9
+precision = 25.0
+social_curiosity = true
+unexplained = 0.01
+
+[[agents]]
+name = "full"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "frequency"
+kind = "counts_colours"

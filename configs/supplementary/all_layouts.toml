@@ -1,0 +1,9 @@
+# Robustness: all 72 layouts, also those where a learner alone can check every patch.
+base = "../paper/foraging.toml"
+learners = ["full", "mind_only", "true_belief", "egocentric", "solitary"]
+
+[analysis]
+part = "supplementary"
+
+[world]
+all_layouts = true

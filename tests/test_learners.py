@@ -1,182 +1,173 @@
-"""Preference-learning learners: explanation without adoption, the watch rule, the copier."""
+"""The learners that do not explain the expert, and building any learner from a config."""
+
+from __future__ import annotations
 
 import numpy as np
 import pytest
 
-from social_learning.learners import PreferenceLearner, PreferenceSettings
-from social_learning.models import preferences as pref
+from social_learning.baselines import CountsColours, ReadsReactions
+from social_learning.env import (
+    DISTANCE,
+    EAT,
+    EMPTY,
+    MAPS,
+    MOVE_TO,
+    NO_PATCH,
+    RED,
+    START,
+    Observation,
+    layouts,
+)
+from social_learning.episodes import watched
+from social_learning.learners import make_learner
+from social_learning.model import CUE, FED, FIRST, HUNGRY, MEAL, Traits, forager_model
+from tests.episodes import ME, cells_of, draw_world, expert_walk, some_layouts
+from tests.references import grid
 
-OWN = (0.7, 0.1)
-
-
-def settings(learner_rho=1.0, expert_rho=1.0, resolution=101):
-    return PreferenceSettings(
-        grid=pref.PreferenceGrid(resolution),
-        steps_per_episode=8,
-        wait_cost=0.02,
-        learner_rho=learner_rho,
-        expert_rho=expert_rho,
-        expert_gamma=10.0,
-        assumed_gamma=10.0,
-        observation_noise=0.0,
-        learner_preference=OWN,
-    )
-
-
-def start(agent, layout, present=True, seed=0):
-    agent.start_episode(layout, present, np.random.default_rng(seed))
+LAYOUT = layouts()[0]
 
 
-def watch_many(agent, truth, s, count=150, seed=3):
-    """Feed ``count`` first-move records of an expert acting with the expert's rho."""
-    rng = np.random.default_rng(seed)
-    layouts = pref.layouts()
-    for _ in range(count):
-        layout = layouts[rng.integers(len(layouts))]
-        start(agent, layout)
-        choice = rng.choice(
-            3, p=pref.choice_probabilities(np.array(truth), layout, s.expert_rho, 10.0)
+def route(source: int, target: int) -> list[int]:
+    """Actions of one shortest path."""
+    actions = []
+    while source != target:
+        action = int(np.argmin(DISTANCE[MOVE_TO[source], target]))
+        actions.append(action)
+        source = int(MOVE_TO[source, action])
+    return actions
+
+
+# ---- Reads reactions ----
+
+
+def test_reads_reactions_matches_its_48_hypotheses_listed_one_by_one() -> None:
+    """Includes patches the learner checks after the expert's visit, and what carries over."""
+    rng = np.random.default_rng(11)
+    learner = ReadsReactions.new(forager_model(LAYOUT, RED, ME))
+    habit = None
+    for layout in some_layouts(12, seed=4):
+        cells, world = cells_of(layout), draw_world(rng)
+        learner = learner.begin(layout)
+        belief = learner.infer_states(
+            Observation(START, NO_PATCH, 9, cue=world[0]), learner.prior()
         )
-        moved = choice < 2 and rng.random() < s.expert_rho
-        agent.observe_expert(int(choice) if moved else 2)
+        trace, checks, cell = [], [], grid.START
+        for t, name in enumerate(expert_walk(layout, world, rng)):
+            cell = grid.move(cell, name)
+            trace.append((cell, name == "eat"))
+            mine, patch = START, NO_PATCH
+            if t in (4, 7):
+                index = int(rng.integers(3))
+                mine, patch = layout[index], int(MAPS[world[0], index])
+                checks.append((cells[index], grid.CONTENTS[patch]))
+            seen = Observation(mine, patch, 8 - t, expert_action=grid.ACTIONS.index(name))
+            belief = learner.infer_states(seen, belief)
+            expected = grid.reads_belief(cells, grid.visits(cells, trace), checks, habit)
+            table = np.array(list(expected.values())).reshape(6, 2, 4)
+            np.testing.assert_allclose(np.exp(belief.log_q), table, atol=1e-9)
+        learner = learner.learn(belief)
+        habit = {
+            (colour, slip): table[:, i, j].sum()
+            for i, colour in enumerate(grid.FOODS)
+            for j, slip in enumerate(grid.SLIPS)
+        }
 
 
-def test_equal_dynamics_misattributes_and_given_dynamics_recovers_kappa():
-    s = settings(learner_rho=0.6, expert_rho=0.9)
-    truth = (0.6, 0.2)
-    equal = PreferenceLearner("dynamics_equal", s)
-    given = PreferenceLearner("dynamics_given", s)
-    for agent in (equal, given):
-        watch_many(agent, truth, s)
-    assert pref.posterior_mean(equal.log_mass, s.grid)[1] / truth[1] == pytest.approx(
-        0.6 / 0.9, abs=0.1
-    )
-    assert pref.posterior_mean(given.log_mass, s.grid)[1] / truth[1] == pytest.approx(1, abs=0.1)
+def test_later_eats_and_an_open_visit_give_no_evidence() -> None:
+    learner = ReadsReactions.new(forager_model(LAYOUT, RED, ME))
+    belief = learner.infer_states(Observation(START, NO_PATCH, 9, cue=0), learner.prior())
+    for action in route(START, LAYOUT[0]):
+        belief = learner.infer_states(Observation(START, NO_PATCH, 8, expert_action=action), belief)
+    np.testing.assert_allclose(belief.maps, 1 / 6)  # it has arrived, and nothing more
+    eats = Observation(START, NO_PATCH, 5, expert_action=EAT)
+    once = learner.infer_states(eats, belief)
+    np.testing.assert_array_equal(learner.infer_states(eats, once).log_q, once.log_q)
+    assert once.maps[MAPS[:, 0] == EMPTY].sum() < 1 / 3
 
 
-def test_explaining_is_not_adopting_own_values_stay_on_c_f():
-    s = settings(resolution=41)
-    agent = PreferenceLearner("dynamics_equal", s)
-    layout = pref.Layout(2, 3)
-    start(agent, layout)
-    before = agent.own_values()
-    watch_many(agent, (0.1, 0.4), s, count=40)  # an expert that wants blue and hates walking
-    start(agent, layout)
-    after = agent.own_values()
-    expected = pref.option_utilities(np.array(OWN), layout, 1.0)
-    assert after == pytest.approx(before) and after == pytest.approx(expected, abs=1e-6)
-    assert pref.posterior_mean(agent.log_mass, s.grid)[0] < 0.4  # but it did learn c_E
+# ---- Counts colours ----
 
 
-def test_watch_rule_is_beta_times_eig_against_the_cost():
-    s = settings(resolution=41)
-    waits = {True: 0, False: 0}
-    for beta in (0.0, 0.05, 1.0):
-        for count in (0, 3, 20):
-            agent = PreferenceLearner("dynamics_equal", s, beta=beta)
-            watch_many(agent, (0.6, 0.2), s, count=count, seed=count)
-            for layout in pref.layouts():
-                start(agent, layout)
-                eig = pref.watch_information(agent.log_mass, s.grid, layout, agent.model)
-                if abs(beta * eig - s.wait_cost) < 1e-9:
-                    continue
-                action, _ = agent.decide(1)
-                assert (action == "wait") == (beta * eig > s.wait_cost)
-                waits[action == "wait"] += 1
-                if beta == 0.0:
-                    assert action != "wait"
-    assert waits[True] and waits[False]
+def test_counts_colours_predicts_shortest_paths_to_the_colour_eaten_most() -> None:
+    contents = 0  # red, blue, empty: nearest patch first
+    for eaten, targets in {(1, 0): [0], (0, 2): [1], (1, 1): [0, 1]}.items():
+        learner = CountsColours(LAYOUT, eaten)
+        belief = learner.infer_states(watched(contents, [], 9)[0], learner.prior())
+        expected = np.zeros((len(targets), 6))
+        for row, target in enumerate(targets):
+            closer = DISTANCE[MOVE_TO[START], LAYOUT[target]] < DISTANCE[START, LAYOUT[target]]
+            expected[row, :5] = closer / closer.sum()
+        np.testing.assert_allclose(learner.predict_expert(belief), expected)
+        assert (
+            belief.wants.tolist() == [float(0 in targets), float(1 in targets)] or len(targets) == 2
+        )
 
 
-def test_forced_watching_and_the_copier_always_wait_then_act_on_c_f():
-    s = settings(resolution=21)
-    layout = pref.Layout(1, 5)
-    for agent in (
-        PreferenceLearner("dynamics_equal", s, beta=0.0, watch="always"),
-        PreferenceLearner("copier", s),
-    ):
-        start(agent, layout)
-        assert agent.decide(1)[0] == "wait"
-        agent.observe_expert(1)  # the expert moved toward blue
-        own = pref.OPTIONS[int(np.argmax(pref.option_utilities(np.array(OWN), layout, 1.0)))]
-        assert agent.decide(2)[0] == own
+def test_counts_colours_expects_eating_at_the_patch_and_counts_what_was_eaten() -> None:
+    learner = CountsColours(LAYOUT)
+    actions = [*route(START, LAYOUT[0]), EAT]
+    belief = learner.prior()
+    for seen in watched(0, actions, 9)[:-1]:
+        belief = learner.infer_states(seen, belief)
+    assert learner.predict_expert(belief)[:, EAT].tolist() == [1.0, 0.0]  # red is here, blue is not
+    last = watched(0, actions, 9)[-1]
+    assert learner.learn(learner.infer_states(last, belief)).eaten == (1, 0)
 
 
-def test_prior_never_watches_or_updates():
-    s = settings(resolution=21)
-    agent = PreferenceLearner("prior", s)
-    start(agent, pref.Layout(3, 3))
-    assert agent.decide(1)[0] != "wait"
-    before = agent.log_mass.copy()
-    assert agent.observe_expert(0) is None
-    assert np.array_equal(before, agent.log_mass)
+# ---- Building learners ----
 
 
-def test_predictions_are_normalized_and_bayesian_ones_use_the_posterior():
-    s = settings(resolution=21)
-    agent, copier = PreferenceLearner("dynamics_equal", s), PreferenceLearner("copier", s)
-    watch_many(agent, (0.8, 0.1), s, count=5)
-    watch_many(copier, (0.8, 0.1), s, count=5)
-    layout = pref.Layout(2, 2)
-    start(agent, layout)
-    start(copier, layout)
-    expected = np.exp(agent.log_mass) @ agent.model.likelihood(s.grid, layout)
-    assert agent.predict() == pytest.approx(expected)
-    assert agent.predict().sum() == pytest.approx(1) and copier.predict().sum() == pytest.approx(1)
+def settings() -> dict:
+    learner = {
+        "accuracy": 1 / 6,
+        "horizon": 8,
+        "precision": 25.0,
+        "social_curiosity": True,
+        "unexplained": 0.01,
+    }
+    return {"world": {"step_cost": 0.08, "food": 2.0}, "learner": learner}
 
 
-@pytest.mark.parametrize("truth", [(0.9, 0.05), (0.1, 0.05), (0.5, 0.45)])
-def test_dynamics_equal_reaches_the_true_regime_from_a_matched_expert(truth):
-    s = settings(resolution=41)
-    agent = PreferenceLearner("dynamics_equal", s)
-    watch_many(agent, truth, s, count=30, seed=11)
-    layout = pref.Layout(2, 4)
-    masses = pref.regime_masses(agent.log_mass, s.grid, layout, 1.0)
-    assert masses[int(pref.regimes(np.array(truth), layout, 1.0))] > 0.9
+EXPLAINS = {
+    "name": "x",
+    "kind": "explains",
+    "preference": "inferred",
+    "accuracy": 0.7,
+}
 
 
-def test_no_watching_when_the_expert_is_absent_or_after_the_first_step():
-    agent = PreferenceLearner("dynamics_equal", settings())
-    start(agent, pref.Layout(3, 3), present=False)
-    assert agent.decide(1)[0] != "wait"
-    start(agent, pref.Layout(3, 3))
-    assert agent.decide(2)[0] != "wait"
+def test_an_unknown_kind_of_learner_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown kind"):
+        make_learner({"name": "x", "kind": "guesses"}, settings())
+    alone = make_learner({"name": "x", "kind": "alone"}, settings())
+    assert alone.model.traits == Traits(1 / 6, 8, 25.0, food=2.0)
 
 
-def test_trust_mixes_expert_and_own_preference_linearly():
-    s = settings(resolution=41)
-    layout = pref.Layout(2, 3)
-    agents = {t: PreferenceLearner("dynamics_equal", s, trust=t) for t in (0.0, 0.5, 1.0)}
-    for agent in agents.values():
-        watch_many(agent, (0.2, 0.3), s, count=30)
-        start(agent, layout)
-    expert = pref.posterior_mean(agents[1.0].log_mass, s.grid)
-    assert agents[0.0].acting_preference() == pytest.approx(OWN)
-    assert agents[1.0].acting_preference() == pytest.approx(expert)
-    mixed = 0.5 * pref.option_utilities(expert, layout, 1.0) + 0.5 * pref.option_utilities(
-        np.array(OWN), layout, 1.0
-    )
-    assert agents[0.5].own_values() == pytest.approx(mixed, abs=1e-6)  # values are linear in c
+def test_the_world_says_what_food_is_worth_to_both_agents() -> None:
+    learner = make_learner(EXPLAINS, settings())
+    for model in (learner.model, forager_model(LAYOUT, RED, learner.assumptions.expert)):
+        assert model.C[MEAL][FED] - model.C[MEAL][HUNGRY] == pytest.approx(2.0)
 
 
-def test_trust_and_copying_are_refused_where_undefined():
-    s = settings(resolution=11)
-    with pytest.raises(ValueError):
-        PreferenceLearner("prior", s, trust=0.5)
-    with pytest.raises(ValueError):
-        PreferenceLearner("dynamics_equal", s, trust=1.5)
-    with pytest.raises(ValueError):
-        PreferenceLearner("dynamics_equal", s, act="copy")
+def test_the_expert_plans_as_the_learner_does_unless_stated() -> None:
+    assert make_learner(EXPLAINS, settings()).assumptions.expert.horizon == 8
+    stated = {**EXPLAINS, "expert_horizon": 3}
+    assert make_learner(stated, settings()).assumptions.expert.horizon == 3
 
 
-def test_acting_copier_takes_the_seen_option_else_its_prediction():
-    s = settings(resolution=11)
-    agent = PreferenceLearner("copier", s, act="copy")
-    start(agent, pref.Layout(1, 4))
-    assert agent.decide(1)[0] == "wait"
-    agent.observe_expert(1)
-    assert agent.decide(2) == ("blue", {"copied": "seen"})
-    start(agent, pref.Layout(1, 4), present=False)
-    option, parts = agent.decide(1)
-    assert parts == {"copied": "predicted"}
-    assert option == pref.OPTIONS[int(np.argmax(agent.predict()))]
+def test_the_experts_cue_is_as_accurate_as_it_takes_it_to_be_unless_stated() -> None:
+    full = make_learner(EXPLAINS, settings())
+    expert = forager_model(full.model.layout, RED, full.assumptions.expert)
+    np.testing.assert_array_equal(full.assumptions.A_expert_cue, expert.A[CUE][:6, :, FIRST])
+    mind = make_learner({**EXPLAINS, "actual_accuracy": 0.4}, settings())
+    np.testing.assert_allclose(mind.assumptions.A_expert_cue, np.where(np.eye(6), 0.4, 0.12))
+    assert mind.assumptions.expert == full.assumptions.expert
+
+
+def test_what_a_learner_watches_is_chosen_or_random() -> None:
+    for watches in ("chosen", "random"):
+        make_learner({**EXPLAINS, "watches": watches}, settings())
+    with pytest.raises(ValueError, match="watches"):
+        make_learner({**EXPLAINS, "watches": "all"}, settings())
+    with pytest.raises(ValueError, match="unknown settings"):
+        make_learner({"name": "x", "kind": "alone", "watches": "chosen"}, settings())

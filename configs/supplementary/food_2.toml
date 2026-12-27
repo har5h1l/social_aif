@@ -1,0 +1,9 @@
+# Robustness: food is worth 2 nats instead of 4, to both agents.
+base = "../paper/foraging.toml"
+learners = ["full", "mind_only", "true_belief", "egocentric", "solitary"]
+
+[analysis]
+part = "supplementary"
+
+[world]
+food = 2.0

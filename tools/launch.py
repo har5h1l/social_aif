@@ -1,6 +1,6 @@
 """Run a command with a wall-clock limit and a sampled memory cap (process tree RSS).
 
-    python tools/launch.py --minutes 60 --memory-mib 6144 -- python scripts/run.py --config ... --scale pilot
+    python tools/launch.py --minutes 60 --memory-mib 6144 -- python scripts/run.py --config ... --scale full
 
 Exits with the command's code, or 124 (time) / 137 (memory) after stopping the process group.
 """

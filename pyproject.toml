@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "social-learning"
-version = "1.0.0"
-description = "Active-inference learners that explain an expert: world learning and preference learning in one foraging world"
+version = "2.0.0"
+description = "Active-inference learners that explain an expert: one foraging task with structural synchrony"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -14,6 +14,7 @@ requires-python = "==3.12.11"
 dependencies = [
     "inferactively-pymdp==1.0.4",
     "numpy==2.5.4",
+    "pandas==3.1.0",
 ]
 
 [project.optional-dependencies]

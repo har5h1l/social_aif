@@ -1,237 +1,307 @@
-"""Sophisticated-inference planners against independent plain-Python recursions, and the softmax comparator."""
+"""The planner against the recursive reference, pymdp's planner and every listed plan."""
 
-from __future__ import annotations
+from contextlib import contextmanager
+from dataclasses import replace
 
-import math
-
+import jax
 import numpy as np
 import pytest
+from pymdp.planning.si import si_policy_search
 
-from social_learning.envs.foraging import MAPS, graph, local_label
-from social_learning.models.world import (
+from social_learning.agent import forager
+from social_learning.env import BLUE, RED, ForagingEnv
+from social_learning.expert_model import imagined_moves
+from social_learning.maths import best_action, softmax
+from social_learning.model import Traits, forager_model
+from social_learning.planning import KNOWN_AFTER, action_values, plan
+from tests.episodes import (
     HYPOTHESES,
-    ExpertBelief,
-    WorldBelief,
-    advance_expert,
-    initialize_belief,
-    initialize_expert,
+    cells_of,
+    draw_world,
+    expert_walk,
+    make_learner,
+    make_watcher,
+    replay,
+    some_layouts,
 )
-from social_learning.planning.si import expert_destination, expert_law, expert_values, plan_learner
-from tests.references import foraging as reference
-
-EXPERT_CASES = [
-    ((2, 2, 2), 1, (1 / 6,) * 6, "red", 1),
-    ((2, 2, 2), 1, (1 / 6,) * 6, "blue", 2),
-    ((2, 2, 2), 0, initialize_expert(("red", "blue", "empty")).map_mass, "red", 3),
-    ((2, 2, 2), 0, (0, 0, 0, 0, 0, 1), "blue", 4),
-    ((3, 3, 3), 0, initialize_expert(("blue", "red", "empty")).map_mass, "red", 4),
-    ((3, 3, 3), 3, initialize_expert(("blue", "red", "empty")).map_mass, "blue", 6),
-    ((1, 2, 3), 0, (1 / 6,) * 6, "blue", 3),
-]
+from tests.references import grid
 
 
-@pytest.mark.parametrize("precision", [None, 1.0, 4.0])
-@pytest.mark.parametrize("arms,position,mass,preference,horizon", EXPERT_CASES)
-def test_expert_matches_reference(arms, position, mass, preference, horizon, precision):
-    expected = reference.expert(arms, position, mass, preference, horizon, precision)
-    state = ExpertBelief(position, tuple(mass))
-    values = expert_values(
-        graph(arms), state, preference=preference, horizon=horizon, precision=precision
+def check_values(values, expected, atol=1e-9):
+    assert [a for a, v in zip(grid.ACTIONS, values) if np.isfinite(v)] == list(expected)
+    np.testing.assert_allclose(
+        [v for v in values if np.isfinite(v)], list(expected.values()), atol=atol, rtol=0
     )
-    assert values == pytest.approx(expected, abs=1e-12)
 
 
-def test_expert_ties_go_to_the_lowest_node():
-    g = graph((2, 2, 2))
-    state = ExpertBelief(0, (1 / 6,) * 6)  # every arm looks the same
-    values = expert_values(g, state, preference="red", horizon=3)
-    assert values[1] == pytest.approx(values[3]) == pytest.approx(values[5])
-    assert expert_destination(g, state, "red", 3) == 1
+def sample_states(layout, rng, count, horizon):
+    """(steps, true map, visited patches, cell) that an agent can be in."""
+    cells = cells_of(layout)
+    for _ in range(count):
+        contents = int(rng.integers(6))
+        cell = grid.CELLS[rng.integers(21)]
+        visited = int(rng.integers(8))
+        if cell in cells:
+            visited |= 1 << cells.index(cell)
+        yield int(rng.integers(1, horizon + 1)), contents, visited, cell
 
 
-def test_expert_recovers_from_a_wrong_patch():
-    """H = 6: an expert that finds blue at its believed red patch walks to the other arm."""
-    g = graph((3, 3, 3))
-    law = expert_law(g, 6)
-    map_ = ("blue", "empty", "red")
-    state = initialize_expert(("red", "empty", "blue"))  # confidently wrong
-    path = []
-    for _ in range(12):
-        move = law(state, "red")
-        state = advance_expert(g, state, move, local_label(g, map_, move))
-        path.append(state.position)
-    assert path[2] == 3  # went to the believed red patch
-    assert path[-1] == g.patches[2]  # and recovered to the true one
+def restricted(cells, belief, contents, visited):
+    for patch, cell in enumerate(cells):
+        if visited >> patch & 1:
+            belief = grid.seen(cells, belief, cell, grid.MAPS[contents][patch])
+    return belief
 
 
-def sparse(maps=(0, 3), preferences=("red", "blue"), cues=("red", "blue", "empty")) -> WorldBelief:
-    initial = initialize_belief()
-    indices = [HYPOTHESES.index((MAPS[m], p, cues)) for m in maps for p in preferences]
-    log_mass = np.full(len(HYPOTHESES), -np.inf)
-    log_mass[indices] = -math.log(len(indices))
-    return WorldBelief(log_mass, initial.expert_beliefs)
+@pytest.mark.parametrize(
+    "seed, accuracy",
+    [(2, 0.7), (3, 1 / 6), (6, 1.0)],
+)
+def test_forager_values_in_every_sampled_state(seed, accuracy):
+    layout = some_layouts(1, seed)[0]
+    cells = cells_of(layout)
+    starts = [grid.cue_belief(m, accuracy) for m in grid.MAPS]
+    for wants in (RED, BLUE):
+        table = action_values(layout, Traits(accuracy, 9, 25.0))[wants]
+        rng = np.random.default_rng(seed + wants)
+        for steps, contents, visited, cell in sample_states(layout, rng, 250, 9):
+            cue = contents if accuracy == 1 else int(rng.integers(6))
+            belief = restricted(cells, starts[cue], contents, visited)
+            values = table[cue, steps - 1, KNOWN_AFTER[contents, visited], grid.CELLS.index(cell)]
+            expected = grid.forager_q(cells, grid.FOODS[wants], cell, belief, steps)
+            check_values(values, expected)
 
 
-def forecast(g, belief, law, steps):
-    positions, states = {}, {}
-    for i in np.flatnonzero(np.isfinite(belief.log_mass)):
-        map_, preference, _ = HYPOTHESES[i]
-        state = belief.expert_beliefs[i]
-        positions[i], states[i] = [state.position], [state]
-        for _ in range(steps):
-            move = law(state, preference)
-            state = advance_expert(g, state, move, local_label(g, map_, move))
-            positions[i].append(state.position)
-            states[i].append(state)
-    return positions, states
+def test_large_gamma_gives_the_best_action_expert():
+    layout = some_layouts(1, 7)[0]
+    table = action_values(layout, Traits(0.7, 9, 25.0))[RED, :6]  # one row per cued map
+    reached = table[:, :, 0]  # nothing known: reachable for every cue
+    finite = np.where(np.isfinite(reached), reached, -np.inf)
+    top = finite.max(axis=-1, keepdims=True)
+    tied = finite >= top - 1e-10
+    second = np.where(tied, -np.inf, finite).max(axis=-1)
+    clear = top[..., 0] - second > 1e-4
+    probabilities = softmax(finite, 1e7)
+    assert clear.sum() > 100
+    assert np.all(probabilities[clear][~tied[clear]] < 1e-12)
+    on_best = np.where(tied, probabilities, 0.0).sum(axis=-1)
+    np.testing.assert_allclose(on_best[clear], 1.0, rtol=0, atol=1e-6)
+    chosen = best_action(finite)
+    np.testing.assert_array_equal(chosen, tied.argmax(axis=-1))
 
 
-LEARNER_CASES = [
-    ((2, 2, 2), 1.0, 1.0, 1.0, 1, 2, 2, 0.0),
-    ((2, 2, 2), 1.0, 1.0, 1.0, 1, 2, 2, 0.05),
-    ((2, 2, 2), 1.0, 0.0, 0.0, 0, 0, 3, 0.0),
-    ((3, 3, 3), 1.0, 1.0, 0.5, 1, 2, 2, 0.01),
-    ((2, 2, 2), 1.0, 2.0, 1.0, 1, 1, 3, 0.1),  # the expert leaves after one step
-    ((2, 2, 2), 0.0, 1.0, 2.0, 1, 3, 3, 0.02),
-]
+@contextmanager
+def single_precision():
+    """pymdp 1.0.4's tree search only runs in 32-bit: its prune penalty is a float32."""
+    jax.config.update("jax_enable_x64", False)
+    try:
+        yield
+    finally:
+        jax.config.update("jax_enable_x64", True)
 
 
-@pytest.mark.parametrize("target", ["joint", "preference"])
-@pytest.mark.parametrize("precision", [None, 1.0])
-@pytest.mark.parametrize("arms,reward,alpha,beta,radius,steps,horizon,noise", LEARNER_CASES)
-def test_learner_matches_reference(
-    arms, reward, alpha, beta, radius, steps, horizon, noise, precision, target
-):
-    g = graph(arms)
-    belief = sparse()
-    law = expert_law(g, 3)
-    decision = plan_learner(
-        g,
-        belief,
-        horizon=horizon,
-        expert_law=law,
-        tie_rng=np.random.default_rng(0),
-        alpha=alpha,
-        beta=beta,
-        reward=reward,
-        radius=radius,
-        expert_steps=steps,
-        noise=noise,
-        target=target,
-        precision=precision,
-    )
-    positions, states = forecast(g, belief, law, horizon)
-    mass = {int(i): float(np.exp(belief.log_mass[i])) for i in positions}
-    expected = reference.learner(
-        arms,
-        mass,
-        positions,
-        states,
-        0,
-        horizon=horizon,
-        alpha=alpha,
-        beta=beta,
-        reward=reward,
-        radius=radius,
-        present_steps=steps,
-        noise=noise,
-        precision=precision,
-        target=target,
-    )
-    assert decision.action_value == pytest.approx(expected, abs=1e-10)
+def single(leaf):
+    if isinstance(leaf, jax.Array) and leaf.dtype == np.float64:
+        return leaf.astype(np.float32)
+    return leaf
 
 
-def test_joint_information_splits_into_preference_and_state():
-    g = graph((2, 2, 2))
-    belief = initialize_belief()
-    decision = plan_learner(
-        g,
-        belief,
-        horizon=1,
-        expert_law=expert_law(g, 3),
-        tie_rng=np.random.default_rng(0),
-        expert_steps=1,
-        noise=0.01,
-    )
-    legal = np.isfinite(decision.action_value)
-    parts = decision.preference_information + decision.expert_state_information
-    assert decision.expert_information[legal] == pytest.approx(parts[legal], abs=1e-12)
-    assert np.all(decision.expert_state_information[legal] >= -1e-12)
-
-
-def test_known_map_unknown_expert_values_only_expert_information():
-    g = graph((2, 2, 2))
-    belief = sparse(maps=(0,))
-    common = dict(
-        horizon=1,
-        expert_law=expert_law(g, 3),
-        tie_rng=np.random.default_rng(0),
-        radius=1,
-        expert_steps=1,
-    )
-    decision = plan_learner(g, belief, alpha=1.0, beta=1.0, **common)
-    assert np.nanmax(decision.world_information) == pytest.approx(0, abs=1e-12)
-    assert np.nanmax(decision.expert_information) > 0
-
-
-def test_full_knowledge_learner_reaches_red_within_the_budget():
-    """Map known, expert absent: from every start the best-action planner eats red within 9 steps.
-
-    Delay costs nothing inside the horizon, so staying can tie with moving; any tie draw must
-    still arrive (the receding horizon makes waiting costly once the budget binds).
-    """
-    g = graph((3, 3, 3))
-    belief = sparse(maps=(5,), preferences=("red",))  # map 5: red at the first patch
-    target = g.patches[MAPS[5].index("red")]
-    law = expert_law(g, 3)
-    for start in range(g.nodes):
-        if start == target:
+def root_values(tree):
+    """The value of each first action in pymdp's planning tree."""
+    children = np.asarray(tree.children_indices[0])
+    scores = np.asarray(tree.neg_efe[0, :, 0])
+    probabilities = np.asarray(tree.children_probs[0])
+    root = 0
+    values = {}
+    for node in children[root]:
+        if node < 0:
             continue
-        for seed in range(5):
-            rng, position = np.random.default_rng(seed), start
-            for remaining in range(9, 0, -1):
-                here = WorldBelief(
-                    belief.log_mass, belief.expert_beliefs, learner_position=position
+        action = int(np.asarray(tree.policy[0, node])[0])
+        total = scores[node]
+        for child, p in zip(children[node], probabilities[node]):
+            if child >= 0:
+                total += p * scores[child]
+        values[action] = total
+    return values
+
+
+def test_pymdp_planner_equals_the_softmax_reference():
+    layout = some_layouts(1, 8)[0]
+    cells = cells_of(layout)
+    agent = forager(layout, RED, Traits(0.7, 9, 25.0))
+    for horizon, cues in ((2, range(6)), (3, range(3)), (4, [1])):
+        search = si_policy_search(
+            horizon=horizon,
+            max_nodes=4000 if horizon < 4 else 30000,
+            max_branching=8,
+            policy_prune_threshold=-1,
+            observation_prune_threshold=1e-10,
+            entropy_stop_threshold=-1,
+            gamma=25,
+        )
+        for cue in cues:
+            world = ForagingEnv(layout, cue, wants=RED, cue=cue, steps=9)
+            belief = agent.infer_states(world.reset(), agent.prior())
+            cell = grid.START
+            expected_belief = grid.cue_belief(grid.MAPS[cue], 0.7)
+            for action in ("up", "up", "right")[: cue % 4]:
+                number = grid.ACTIONS.index(action)
+                prior = agent.update_empirical_prior(number, belief)
+                belief = agent.infer_states(world.step(number), prior)
+                cell = grid.shifted(cell, action)
+                content = grid.holds(cells, grid.MAPS[cue], cell)
+                if content is not None:
+                    expected_belief = grid.seen(cells, expected_belief, cell, content)
+            with single_precision():
+                _, info = search(
+                    jax.tree_util.tree_map(single, agent.pymdp), [single(q) for q in belief.qs]
                 )
-                position = plan_learner(
-                    g, here, horizon=min(6, remaining), expert_law=law, tie_rng=rng
-                ).destination
-                if position == target:
-                    break
-            assert position == target
+                found = root_values(info["tree"])
+            expected = grid.forager_q(cells, "red", cell, expected_belief, horizon, pymdp=True)
+            for number, action in enumerate(grid.ACTIONS):
+                value = expected.get(action, expected["stay"])
+                assert found[number] == pytest.approx(value, abs=4e-6)
 
 
-def test_random_ties_come_from_the_tie_stream():
-    g = graph((2, 2, 2))
-    uniform = initialize_belief()
-    common = dict(
-        horizon=1, expert_law=expert_law(g, 2), alpha=0.0, beta=0.0, reward=0.0, move_cost=0.0
+def states(seed, count, steps=(0, 6), **assumed):
+    """Decisions of a watching learner: the library's belief and the reference's, side by side."""
+    rng = np.random.default_rng(seed)
+    watching = {k: v for k, v in assumed.items() if k in ("preference", "accuracy")}
+    watching.update({k: v for k, v in assumed.items() if k == "expert_horizon"})
+    for layout in some_layouts(count, seed):
+        world = draw_world(rng)
+        walk = expert_walk(layout, world, rng)
+        stop = int(rng.integers(*steps))
+        learner = make_learner(layout, **assumed)
+        watcher = make_watcher(layout, **watching)
+        *_, (belief, watcher, where) = replay(
+            layout, world[0], walk, learner, watcher, rng, steps=stop
+        )
+        yield learner, belief, watcher
+
+
+def with_traits(learner, **changes):
+    traits = replace(learner.model.traits, **changes)
+    return replace(learner, model=forager_model(learner.model.layout, RED, traits))
+
+
+@pytest.mark.parametrize("curious", [True, False])
+def test_watching_values_at_short_look_aheads(curious):
+    for index, (learner, belief, watcher) in enumerate(states(11, 6, social_curiosity=curious)):
+        depth = 1 + index % 4
+        depth = min(depth, belief.steps_left)
+        _, values = with_traits(learner, horizon=depth).infer_policies(belief)
+        check_values(values, grid.Planner(watcher, depth, curious).q())
+
+
+@pytest.mark.parametrize(
+    "assumed",
+    [
+        {"accuracy": 1 / 6},
+        {"accuracy": 1.0},
+        {"expert_horizon": 3},
+        {"preference": "equal"},
+        {"preference": "equal", "accuracy": 1.0},
+    ],
+    ids=["17%", "100%", "3 steps", "egocentric", "egocentric true belief"],
+)
+def test_watching_values_under_each_assumption(assumed):
+    for learner, belief, watcher in states(12, 6, **assumed):
+        depth = min(4, belief.steps_left)
+        _, values = with_traits(learner, horizon=depth).infer_policies(belief)
+        check_values(values, grid.Planner(watcher, depth).q())
+
+
+@pytest.mark.parametrize("seed, step", [(13, 0), (14, 1), (15, 3)])
+def test_watching_values_to_the_end_of_the_episode(seed, step):
+    ((learner, belief, watcher),) = states(seed, 1, steps=(step, step + 1))
+    depth = belief.steps_left
+    assert depth == 9 - step
+    q_pi, values = learner.infer_policies(belief)
+    expected = grid.Planner(watcher, depth).q()
+    check_values(values, expected)
+    np.testing.assert_allclose(
+        q_pi,
+        [grid.softmax(expected, 25.0).get(a, 0.0) for a in grid.ACTIONS],
+        atol=1e-7,
+        rtol=0,
     )
-    picks = {
-        plan_learner(g, uniform, tie_rng=np.random.default_rng(seed), **common).destination
-        for seed in range(30)
-    }
-    assert len(picks) > 1
-    first = [
-        plan_learner(g, uniform, tie_rng=np.random.default_rng(7), **common).destination
-        for _ in range(2)
-    ]
-    assert first[0] == first[1]
 
 
-def test_shorter_rows_equal_separate_searches_and_ties_prefer_sooner():
-    from social_learning.planning.search import Expansion, action_values, lexicographic_best
+def test_imagined_expert_moves():
+    for learner, belief, watcher in states(16, 8):
+        ahead = belief.steps_left
+        paths = imagined_moves(
+            learner.model.layout, learner.assumptions.expert, belief.expert_state, ahead
+        )
+        for index, hypothesis in enumerate(HYPOTHESES):
+            if watcher.weights[hypothesis] > 0:
+                imagined = watcher.imagined_walk(hypothesis, ahead)
+                assert tuple(grid.ACTIONS[a] for a in paths[index]) == imagined
 
-    def expand(node, children):  # a line 0-1-2; reward 1 on arriving at 2, then the episode ends
-        if node == 2:
-            return []
-        moves = [node, node + 1] + ([node - 1] if node > 0 else [])
-        return [
-            Expansion(m, float(m == 2), [(1.0, m)] if children and m != 2 else []) for m in moves
-        ]
 
-    table = action_values(0, 4, 3, expand, key=lambda n: n, shorter=True)
-    for row, horizon in enumerate(range(4, 0, -1)):
-        assert table[row] == pytest.approx(action_values(0, horizon, 3, expand, key=lambda n: n))
-    assert table[0][0] == table[0][1] == 1.0  # waiting a step ties with moving at horizon 4
-    assert list(lexicographic_best(table, 1e-6)) == [1]  # the same value, sooner
+@pytest.mark.parametrize(
+    "depth, assumed",
+    [(1, {}), (2, {}), (2, {"social_curiosity": False}), (3, {"accuracy": 1.0})],
+)
+def test_a_planner_with_very_high_precision_finds_the_best_listed_plan(depth, assumed):
+    checked = 0
+    for learner, belief, watcher in states(17, 8, steps=(0, 5), **assumed):
+        planner = grid.Planner(watcher, depth, assumed.get("social_curiosity", True))
+        try:
+            listed = planner.brute_q(limit=1500)
+        except OverflowError:
+            continue
+        _, values = with_traits(learner, horizon=depth, gamma=1e8).infer_policies(belief)
+        check_values(values, listed)
+        checked += 1
+        if checked == 3:
+            break
+    assert checked >= 2
+
+
+def test_social_curiosity_adds_the_information_about_the_expert():
+    for learner, belief, watcher in states(18, 10):
+        me = forager_model(learner.model.layout, RED, Traits(1 / 6, 1, 25.0))
+        without, curious = (
+            replace(learner, model=me, social_curiosity=on).infer_policies(belief)[1]
+            for on in (False, True)
+        )
+        planner = grid.Planner(watcher, 1)
+        alive = tuple(planner.weights)
+        for index, action in enumerate(grid.ACTIONS):
+            if not np.isfinite(without[index]):
+                continue
+            social = curious[index] - without[index]
+            if planner.eats_red(planner.cell, action, alive):
+                assert social == 0
+                continue
+            target = grid.move(planner.cell, action)
+            environmental, expected, total = planner.information(0, target, alive)
+            found = [without[index] + grid.STEP_COST, social, curious[index] + grid.STEP_COST]
+            np.testing.assert_allclose(found, [environmental, expected, total], atol=1e-9, rtol=0)
+            assert environmental >= -1e-12 and expected >= -1e-12
+
+
+def test_without_look_ahead_on_the_expert_only_the_map_belief_is_used():
+    for learner, belief, watcher in states(19, 6, foresee=False):
+        _, values = learner.infer_policies(belief)
+        marginal = watcher.marginal(0)
+        maps = tuple(marginal.get(x, 0.0) for x in grid.MAPS)
+        expected = grid.forager_q(watcher.layout, "red", watcher.cell, maps, belief.steps_left)
+        check_values(values, expected)
+
+
+def test_plan_takes_one_hypothesis_per_map_when_nobody_is_watched():
+    layout = some_layouts(1, 21)[0]
+    belief = grid.cue_belief(grid.MAPS[2], 0.7)
+    values = plan(
+        forager_model(layout, RED, Traits(0.7, 9, 25.0)),
+        grid.CELLS.index(grid.START),
+        np.array(belief),
+        np.arange(6),
+        np.zeros((6, 9), dtype=np.int64),
+        curious=True,
+    )
+    expected = grid.forager_q(cells_of(layout), "red", grid.START, belief, 9)
+    check_values(values, expected)

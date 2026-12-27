@@ -1,0 +1,66 @@
+# A tiny run of choosing what to watch, then foraging beside the expert.
+episode = "choosing"
+
+[analysis]
+part = "3"
+right = "curious"
+
+[run]
+root_seed = 7
+seeds_per_block = 2
+steps_per_episode = 9
+
+[scale.smoke]
+seeds = 4
+
+[world]
+step_cost = 0.08
+food = 4.0
+all_layouts = false
+
+[expert]
+accuracy = 0.7
+horizon = 9
+precision = 25.0
+
+[learner]
+accuracy = 0.16666666666666666 # it does not know the new map
+horizon = 9
+precision = 25.0
+social_curiosity = true
+unexplained = 0.01
+
+[choosing]
+glimpses = 3
+steps_per_glimpse = 3
+maps_offered = 4
+
+[[agents]]
+name = "curious"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+watches = "chosen"
+
+[[agents]]
+name = "random_pick"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+watches = "random"
+
+[[agents]]
+name = "never_watched"
+kind = "explains"
+preference = "inferred"
+accuracy = 0.7
+
+[[agents]]
+name = "told_wants"
+kind = "explains"
+preference = "given"
+accuracy = 0.7
+
+[[agents]]
+name = "solitary"
+kind = "alone"
