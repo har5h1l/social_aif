@@ -105,10 +105,19 @@ This rewrites `results/paper.csv`, `results/paper.tex` and `results/figures/`.
 
 ## Citation
 
-The paper is in preparation:
+Please cite this work as below, or use "Cite this repository" on GitHub.
 
-> Shah, H., & Albarracin, M. *Learning by Explaining: Social Inference and Learning in Active
-> Inference.* Coming soon on arXiv.
+> Shah, H., & Albarracin, M. (2026). *Learning by Explaining: Social Inference and Learning in Active
+> Inference.* https://github.com/har5h1l/social_aif
+
+```bibtex
+@misc{shah2026learning,
+  title  = {Learning by Explaining: Social Inference and Learning in Active Inference},
+  author = {Shah, Harshil and Albarracin, Mahault},
+  year   = {2026},
+  url    = {https://github.com/har5h1l/social_aif}
+}
+```
 
 See [`CITATION.cff`](CITATION.cff). When reporting reproduced results, also give the tag or commit you
 used. The code is under the [MIT license](LICENSE).

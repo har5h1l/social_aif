@@ -9,11 +9,12 @@ authors:
 license: MIT
 repository-code: "https://github.com/har5h1l/social_aif"
 preferred-citation:
-  type: article
+  type: generic
   title: "Learning by Explaining: Social Inference and Learning in Active Inference"
   authors:
     - family-names: Shah
       given-names: Harshil
     - family-names: Albarracin
       given-names: Mahault
-  status: in-preparation
+  year: 2026
+  url: "https://github.com/har5h1l/social_aif"
