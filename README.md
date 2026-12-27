@@ -79,7 +79,7 @@ A smoke run checks the pipeline. Its numbers are not results.
 
 ## Rebuild the numbers and figures from saved data
 
-Install [Git LFS](https://git-lfs.com/), then download the archive (192 MiB; about 1.1 GB extracted), check it
+Install [Git LFS](https://git-lfs.com/), then download the archive (187 MiB; about 1.1 GB extracted), check it
 and extract it:
 
 ```bash
