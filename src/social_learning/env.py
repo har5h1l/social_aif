@@ -22,7 +22,8 @@ UP, LEFT, STAY, RIGHT, DOWN, EAT = range(6)
 ACTIONS = 6
 
 WATCH = ACTIONS
-"""The seventh action, only with ``View("watch")``: stay, pay the step and see the expert's move."""
+"""The seventh action, only with a view that watches (``watch``, ``near_watch``): stay, pay the
+step and look at the expert."""
 
 MAPS = np.array(list(permutations((RED, BLUE, EMPTY))))
 """MAPS[map, patch]: the six ways to fill the three patches."""
@@ -116,7 +117,7 @@ def toward(cell: int, target: int) -> NDArray[np.bool_]:
     return np.append(CAN_MOVE[cell] & closer, False)
 
 
-VIEWS = ("all", "near", "watch")
+VIEWS = ("all", "near", "watch", "near_watch")
 
 
 @dataclass(frozen=True)
@@ -127,6 +128,8 @@ class View:
     - ``near``: a move only when, after both have moved, the expert is at most ``radius`` steps away
       (Manhattan distance on the grid).
     - ``watch``: a move only in a step in which the learner takes ``WATCH``.
+    - ``near_watch``: both: a move only when the learner takes ``WATCH`` and the expert is then at
+      most ``radius`` steps away. Watching from too far shows nothing.
 
     A move that is seen shows the action and the cell it leads to. A move that is not seen shows
     nothing of the expert, its cell included.
@@ -146,19 +149,29 @@ class View:
         return self.kind != "all"
 
     @property
+    def watches(self) -> bool:
+        """Does the learner have the ``WATCH`` action?"""
+        return self.kind in ("watch", "near_watch")
+
+    @property
+    def by_distance(self) -> bool:
+        """Does what it sees depend on how far the expert is?"""
+        return self.kind in ("near", "near_watch")
+
+    @property
     def actions(self) -> int:
-        """How many actions the learner has: six, and ``WATCH`` with the watch view."""
-        return ACTIONS + (self.kind == "watch")
+        """How many actions the learner has: six, and ``WATCH`` with a view that watches."""
+        return ACTIONS + self.watches
 
     def near(self, learner_cell: int) -> NDArray[np.bool_]:
-        """[cell]: where the expert is in view of a learner in this cell (``near`` only)."""
+        """[cell]: where the expert is within ``radius`` of a learner in this cell."""
         return np.asarray(MANHATTAN[learner_cell] <= self.radius)
 
     def sees(self, action: int, learner_cell: int, expert_cell: int) -> bool:
         """Is the expert's move seen, given the learner's action and both cells after the step?"""
-        if self.kind == "watch":
-            return action == WATCH
-        return self.kind == "all" or bool(self.near(learner_cell)[expert_cell])
+        if self.watches and action != WATCH:
+            return False
+        return not self.by_distance or bool(self.near(learner_cell)[expert_cell])
 
 
 @dataclass(frozen=True)
@@ -209,7 +222,7 @@ class ForagingEnv:
 
     def step(self, action: int, expert_action: int | None = None) -> Observation:
         """Act once. An agent that has just eaten what it wants sees nothing more of the expert."""
-        watching = action == WATCH and self.view.kind == "watch"
+        watching = action == WATCH and self.view.watches
         if self.done or not (
             watching or action < ACTIONS and allowed(self.layout, self.cell)[action]
         ):

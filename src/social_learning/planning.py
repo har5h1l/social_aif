@@ -333,7 +333,7 @@ def _no_steps(model: Model, view: View, cell: int) -> Floats:
 
 def _possible(layout: Layout, view: View, cell: int) -> NDArray[np.bool_]:
     possible = allowed(layout, cell)
-    return np.append(possible, True) if view.kind == "watch" else possible
+    return np.append(possible, True) if view.watches else possible
 
 
 class _Tree:
@@ -357,7 +357,7 @@ class _Tree:
         self.meal = float(model.C[MEAL][FED])
         fed = model.B[EATING][FED, HUNGRY, :, self.patches, EAT] > 0  # [patch, map]
         self.feeds = np.array([(fed | ~state).all(axis=1) for state in POSSIBLE])  # [known, patch]
-        self.near = np.stack([view.near(c) for c in range(CELLS)]) if view.kind == "near" else None
+        self.near = np.stack([view.near(c) for c in range(CELLS)]) if view.by_distance else None
         self.values: dict[tuple[int, int, int, int], float] = {}
         self.potentials: dict[tuple[int, int], tuple[float, float, Floats]] = {}
         self.splits: dict[tuple[int, int, int, bool], list[int]] = {}
@@ -382,12 +382,12 @@ class _Tree:
         key = (step, group, cell, watching)
         if key not in self.splits:
             leaves = self.leaves(group)
-            if self.view.kind == "all" or watching:
-                seen = np.ones(len(leaves), dtype=bool)
+            if self.view.watches and not watching:
+                seen = np.zeros(len(leaves), dtype=bool)
             elif self.near is not None:
                 seen = self.near[cell, self.cells[leaves, step]]
             else:
-                seen = np.zeros(len(leaves), dtype=bool)
+                seen = np.ones(len(leaves), dtype=bool)
             codes = np.where(seen, self.seen_as[leaves, step], -1)
             parts: dict[int, int] = {}
             for leaf, code in zip(leaves, codes):

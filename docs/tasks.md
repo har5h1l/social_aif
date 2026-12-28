@@ -207,21 +207,23 @@ actions in one situation.
 
 In the task above the learner sees every move of the expert wherever it stands, so where it walks
 cannot change what it learns about the expert, and [social curiosity](framework.md#objective) adds
-nearly the same value to every action. Two variants make what the learner sees depend on what it
+nearly the same value to every action. Three variants make what the learner sees depend on what it
 does. They are switched on in `[learner]` (`view`, `view_radius`) and are only for foraging. The
 default, `view = "all"`, is the task above. Configs: `configs/variants/near.toml` and
-`configs/variants/watch.toml`.
+`configs/variants/watch.toml` and `configs/variants/near_watch.toml`.
 
 | `view` | The learner sees the expert's move… |
 | --- | --- |
 | `all` | always (the paper) |
 | `near` | only when, after both have moved, the expert is at most `view_radius` steps away (Manhattan distance on the grid; blocked cells do not hide; default 2) |
 | `watch` | only in a step in which it takes a seventh action, **watch**: it stays where it is, pays the step cost, cannot eat, and sees that step's move |
+| `near_watch` | only when it watches **and**, after both have moved, the expert is at most `view_radius` steps away; watching from too far shows nothing |
 
 - **What is seen.** A seen move shows the expert's action and the cell it leads to. An unseen move
   shows nothing of the expert, not even where it is. The learner knows the expert moved.
-- **Not seeing is evidence with `near`.** It says the expert is now out of view. With `watch` it
-  says nothing, because it depends only on the learner's own action.
+- **Not seeing is evidence with `near`,** and with `near_watch` in a step in which the learner
+  watched: it says the expert is now out of view. Otherwise (`watch`, or not watching) it says
+  nothing, because it depends only on the learner's own action.
 - **What the learner infers.** It keeps a joint belief over the 72 hypotheses and the expert's
   state (cell, patches visited, fed). An unseen move spreads that state with the expert's softmax
   policy and the share for unexplained actions; a seen move conditions on the action and cell. Without

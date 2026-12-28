@@ -17,8 +17,9 @@ becomes uncertain too. It then keeps the joint q(h, expert's state) (``expert_st
     an unseen move  q(h, s') = sum_s q(h, s) P(a | s, h) [a leads s to s'] [s' out of view]
     a seen move     the same with the action and cell that were seen
 
-The ``[s' out of view]`` factor is the evidence of not seeing the expert (``near``); with ``watch``
-not seeing says nothing, because it depends only on the learner's own action.
+The ``[s' out of view]`` factor is the evidence of not seeing the expert where it could have been
+seen: with ``near``, and with ``near_watch`` in a step in which the learner watched. Otherwise not
+seeing says nothing, because it depends only on the learner's own action.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from dataclasses import dataclass, replace
 import numpy as np
 
 from social_learning.agent import Agent
-from social_learning.env import MAPS, NO_CUE, START, STAY, Layout, Observation, View
+from social_learning.env import MAPS, NO_CUE, START, STAY, WATCH, Layout, Observation, View
 from social_learning.expert_model import (
     CONTENTS,
     EXPERT_CUE,
@@ -60,6 +61,7 @@ class SocialBelief:
     expert_score: float = 0.0  # log probability of the expert's last action, before it was seen
     patch_score: float = 0.0  # log probability of the learner's own last patch
     expert_states: Floats | None = None  # [h, cell, visited, fed], only with a limited view
+    watched: bool = False  # the learner's action in this step is WATCH
 
     @property
     def joint(self) -> Floats:
@@ -163,7 +165,7 @@ class SocialLearner(Agent):
             )
             if seen.expert_action is None:
                 after = moved.sum(axis=0)
-                if self.view.kind == "near":
+                if self.view.kind == "near" or self.view.kind == "near_watch" and prior.watched:
                     after = after * ~self.view.near(seen.cell)[None, :, None, None]
             else:
                 after = np.zeros_like(states)
@@ -185,6 +187,10 @@ class SocialLearner(Agent):
             patch_score,
             expert_states=states,
         )
+
+    def update_empirical_prior(self, action: int, belief: SocialBelief) -> SocialBelief:
+        """Remembers whether it watched, which decides what not seeing the expert means."""
+        return replace(belief, watched=action == WATCH) if self.view.limited else belief
 
     def A_expert(self, belief: SocialBelief) -> Floats:
         """P(expert's next action | h), as [action, h], under this learner's assumptions."""
@@ -241,7 +247,7 @@ class SocialLearner(Agent):
         assert states is not None
         if not assumed.foresee_expert:
             values = plan_alone(self.model, belief.cell, belief.maps, ahead)
-            return np.append(values, values[STAY]) if self.view.kind == "watch" else values
+            return np.append(values, values[STAY]) if self.view.watches else values
         held = states > 0
         hypothesis, moves, cells = imagined_paths(
             self.model.layout, assumed.expert, held, belief.steps_left

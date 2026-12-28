@@ -51,7 +51,7 @@ from social_learning.runs import load
 from tests.episodes import draw_world, make_learner, some_layouts
 
 CONFIGS = Path(__file__).resolve().parents[1] / "configs"
-NEAR, WATCHING = View("near", 2), View("watch")
+NEAR, WATCHING, NEAR_WATCH = View("near", 2), View("watch"), View("near_watch", 2)
 CORNER = 0  # the cell in the top left corner, 4 steps from the start
 
 
@@ -209,8 +209,8 @@ def reference_q(model, view, cell, particles, depth, curious):
     def q(t, cell, belief):
         total = sum(p for p, *_ in belief)
         belief = [(p / total, *rest) for p, *rest in belief]
-        possible = list(np.flatnonzero(allowed(layout, cell))) + ([WATCH] * (view.kind == "watch"))
-        values = np.full(6 + (view.kind == "watch"), -np.inf)
+        possible = list(np.flatnonzero(allowed(layout, cell))) + [WATCH] * view.watches
+        values = np.full(6 + view.watches, -np.inf)
         for action in possible:
             here = layout.index(cell) if cell in layout else None
             if action == EAT and here is not None:
@@ -220,9 +220,9 @@ def reference_q(model, view, cell, particles, depth, curious):
             after = cell if action == WATCH else destination(cell, action)
             outcomes: dict = {}
             for p, x, moves, cells in belief:
-                sees = view.kind == "all" or (
-                    action == WATCH if view.kind == "watch" else MANHATTAN[after, cells[t]] <= 2
-                )
+                watched = action == WATCH or not view.watches
+                near = MANHATTAN[after, cells[t]] <= 2 or not view.by_distance
+                sees = watched and near
                 patch = MAPS[x, layout.index(after)] if after in layout else None
                 key = (patch, (moves[t], cells[t]) if sees else None)
                 outcomes.setdefault(key, []).append((p, x, moves, cells))
@@ -255,7 +255,9 @@ def planner_inputs(learner, belief, ahead):
     return belief.expert_states[held], CONTENTS[hypothesis], moves[:, :ahead], cells[:, :ahead]
 
 
-@pytest.mark.parametrize("view", [View(), NEAR, WATCHING], ids=["all", "near", "watch"])
+@pytest.mark.parametrize(
+    "view", [View(), NEAR, WATCHING, NEAR_WATCH], ids=["all", "near", "watch", "near_watch"]
+)
 @pytest.mark.parametrize("curious", [True, False])
 def test_the_planner_against_listing_every_observation(view, curious):
     layout = some_layouts(1, 36)[0]
@@ -303,8 +305,8 @@ def social_term(learner, belief):
     return np.where(finite, curious - np.where(finite, without, 0.0), np.nan)
 
 
-def undecided(view: View, seed: int = 38):
-    """A learner one step ahead, and a belief whose hypotheses imagine different next moves.
+def undecided(view: View, seed: int = 38, horizon: int = 1):
+    """A learner ``horizon`` steps ahead, and a belief whose hypotheses imagine different next moves.
 
     The learner stands at the start and sees the expert's moves until they no longer agree.
     """
@@ -326,7 +328,7 @@ def undecided(view: View, seed: int = 38):
     else:
         raise AssertionError("the hypotheses never disagree")
     if view.limited:
-        return with_horizon(replace(watcher, view=view), 1), belief
+        return with_horizon(replace(watcher, view=view), horizon), belief
     plain = replace(belief, expert_state=_certain(belief), expert_states=None)
     return with_horizon(usual, 1), plain
 
@@ -382,10 +384,68 @@ def test_without_look_ahead_watching_is_worth_staying():
     assert len(values) == 7 and values[WATCH] == values[STAY]
 
 
+# ---- Watching within the view radius (near_watch) ----
+
+
+def test_watching_shows_the_expert_only_within_the_radius():
+    layout = layouts()[0]
+    env = ForagingEnv(layout, 0, wants=RED, cue=NO_CUE, steps=9, view=NEAR_WATCH)
+    env.reset()
+    seen = env.step(WATCH, UP)  # the expert is 1 step away
+    assert seen.expert_action == UP and seen.expert_cell == destination(START, UP)
+    assert env.step(DOWN, STAY).expert_action is None  # near, but not watching
+    env.step(WATCH, UP)  # the expert is 2 up, the learner 1 down: 3 apart
+    far = env.step(WATCH, STAY)
+    assert MANHATTAN[env.cell, env.expert_cell] > 2
+    assert far.expert_action is None and far.expert_cell is None
+
+
+def test_watching_without_seeing_is_evidence_and_not_watching_is_not():
+    layout = some_layouts(1, 32)[0]
+    learner = learner_with(NEAR_WATCH, layout)
+    belief = expert_at(start(learner, layout), 1)  # 3 steps away: it may step into view
+    unseen = Observation(START, NO_PATCH, 8)
+    walked = learner.infer_states(unseen, learner.update_empirical_prior(STAY, belief))
+    np.testing.assert_allclose(walked.log_q, belief.log_q, atol=1e-12, rtol=0)
+    assert walked.expert_score == 0.0
+    looked = learner.infer_states(unseen, learner.update_empirical_prior(WATCH, belief))
+    near = replace(learner, view=NEAR).infer_states(unseen, belief)
+    np.testing.assert_allclose(looked.log_q, near.log_q, atol=1e-12, rtol=0)
+    assert looked.expert_score == pytest.approx(near.expert_score, abs=1e-12)
+    assert looked.expert_score < 0
+
+
+def test_with_watching_near_the_social_term_rewards_only_watching():
+    learner, belief = undecided(NEAR_WATCH)
+    social = social_term(learner, belief)
+    assert social[WATCH] > 1e-3
+    np.testing.assert_allclose(social[:EAT][np.isfinite(social[:EAT])], 0.0, atol=1e-12)
+    curious, _ = learner.infer_policies(belief)
+    without, _ = replace(learner, social_curiosity=False).infer_policies(belief)
+    assert curious[WATCH] > without[WATCH]
+
+
+def test_going_near_before_watching_has_social_value():
+    learner, belief = undecided(NEAR_WATCH)
+    expert = belief.expert_cell
+    far = [c for c in np.flatnonzero(MANHATTAN[expert] == 4) if c not in learner.model.layout]
+    cell = int(far[0])
+    there = replace(belief, cell=cell)
+    # one step ahead, watching from here shows nothing, so it is worth nothing socially
+    assert social_term(learner, there)[WATCH] == pytest.approx(0.0, abs=1e-12)
+    # three steps ahead, a move towards the expert is: it makes a later watch informative
+    social = social_term(with_horizon(learner, 3), there)
+    possible = [a for a in range(EAT) if allowed(learner.model.layout, cell)[a]]
+    towards = [a for a in possible if MANHATTAN[expert, destination(cell, a)] < 4]
+    away = [a for a in possible if MANHATTAN[expert, destination(cell, a)] >= 4]
+    assert max(social[a] for a in towards) > 1e-3
+    assert max(social[a] for a in towards) > max(social[a] for a in away)
+
+
 # ---- Runs ----
 
 
-@pytest.mark.parametrize("name", ["near", "watch"])
+@pytest.mark.parametrize("name", ["near", "watch", "near_watch"])
 def test_tiny_runs_of_each_variant(name, tmp_path):
     folder = loop.run_config(
         CONFIGS / "tests" / f"tiny_{name}.toml", scale="smoke", output_root=tmp_path
@@ -398,6 +458,12 @@ def test_tiny_runs_of_each_variant(name, tmp_path):
     if name == "watch":
         assert (steps["action"] == WATCH).any()
         assert ((steps["action"] == WATCH) == (steps["expert_seen"] == 1)).all()
+    if name == "near_watch":
+        assert (steps["action"] == WATCH).any()
+        assert (steps.loc[steps["expert_seen"] == 1, "action"] == WATCH).all()
+        assert (
+            MANHATTAN[steps["cell"], steps["expert_cell"]][steps["expert_seen"] == 1] <= 2
+        ).all()
     assert set(episodes["agent"]) == {"full", "no_look_ahead", "no_social_curiosity", "solitary"}
     table = summary(folder)
     effect = table[(table["agent"] == "full") & (table["what"] == "minus no_social_curiosity")]
@@ -406,7 +472,7 @@ def test_tiny_runs_of_each_variant(name, tmp_path):
 
 
 def test_variant_configs_hold_the_main_learners_and_their_view():
-    for name, kind in (("near", "near"), ("watch", "watch")):
+    for name, kind in (("near", "near"), ("watch", "watch"), ("near_watch", "near_watch")):
         settings = load_config(CONFIGS / "variants" / f"{name}.toml", "full")
         assert settings["learner"]["view"] == kind
         assert settings["run"]["seeds"] == 5000

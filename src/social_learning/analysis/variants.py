@@ -20,6 +20,8 @@ from social_learning.runs import load
 CURIOUS, NOT_CURIOUS, ALONE = "full", "no_social_curiosity", "solitary"
 
 EPISODE_MEASURES = ("survived", "steps", "true_want_end", "true_map_end")
+EARLY = 2
+"""Survival is also given for the first ``EARLY`` episodes, before the preference is learned."""
 STEP_MEASURES = ("expert_seen", "watches", "distance")
 """Per step, averaged within each episode: the expert's move was seen, the learner watched, and
 the Manhattan distance between the two after the step."""
@@ -41,14 +43,25 @@ def summary(folder: str | Path) -> pd.DataFrame:
     """Each agent's mean of each measure, its difference from the solitary learner, and the full
     learner minus the learner without social curiosity, each with a 95% interval over seeds."""
     rows = per_episode(folder)
+    early = rows[rows["episode"] <= EARLY].rename(columns={"survived": f"survived_1_{EARLY}"})
+    return pd.concat(
+        [
+            _summary(rows, (*EPISODE_MEASURES, *STEP_MEASURES)),
+            _summary(early, (f"survived_1_{EARLY}",)),
+        ],
+        ignore_index=True,
+    )
+
+
+def _summary(rows: pd.DataFrame, measures: tuple[str, ...]) -> pd.DataFrame:
     by_agent = {agent: table for agent, table in rows.groupby("agent")}
     out = []
-    for measure in (*EPISODE_MEASURES, *STEP_MEASURES):
+    for measure in measures:
         for agent, table in by_agent.items():
             if table[measure].isna().any():
                 continue
             out.append(_row(measure, agent, "mean", per_run(table, measure)))
-            if agent != ALONE and ALONE in by_agent and measure == "survived":
+            if agent != ALONE and ALONE in by_agent and measure.startswith("survived"):
                 gain = paired(table, by_agent[ALONE], measure)
                 out.append(_row(measure, agent, f"minus {ALONE}", gain))
         if {CURIOUS, NOT_CURIOUS} <= set(by_agent):
