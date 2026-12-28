@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from social_learning import loop
+from social_learning.analysis.variants import same_choices, summary
 from social_learning.configs import load_config
 from social_learning.env import (
     CELLS,
@@ -398,6 +399,10 @@ def test_tiny_runs_of_each_variant(name, tmp_path):
         assert (steps["action"] == WATCH).any()
         assert ((steps["action"] == WATCH) == (steps["expert_seen"] == 1)).all()
     assert set(episodes["agent"]) == {"full", "no_look_ahead", "no_social_curiosity", "solitary"}
+    table = summary(folder)
+    effect = table[(table["agent"] == "full") & (table["what"] == "minus no_social_curiosity")]
+    assert set(effect["measure"]) >= {"survived", "expert_seen", "watches", "distance"}
+    assert 0 <= same_choices(folder) <= 1
 
 
 def test_variant_configs_hold_the_main_learners_and_their_view():

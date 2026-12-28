@@ -236,4 +236,5 @@ default, `view = "all"`, is the task above. Configs: `configs/variants/near.toml
 - **Learners.** The reaction and frequency learners need every move and refuse a limited view. The
   learner without look-ahead plans as if it will see nothing more; it values watching as staying.
 - **Tables.** `steps.csv` then also has `expert_seen`, and `expert_cell` is where the expert truly
-  is, seen or not. The `action` of a watch is 6.
+  is, seen or not. The `action` of a watch is 6. The paper's analysis scripts assume every move is
+  seen; `scripts/variants.py <results folder>` prints the numbers of a variant run instead.
