@@ -80,9 +80,7 @@ def _plain(value: Any) -> float | None:
 # ---- Rows ----
 
 
-def step_rows(
-    steps: list[Step], label: Row, expert_actions: list[int] | None = None
-) -> list[Row]:
+def step_rows(steps: list[Step], label: Row, expert_actions: list[int] | None = None) -> list[Row]:
     """Whole numbers only: together with the config they are enough to replay the episode.
 
     With a limited view, pass the expert's actions: the rows then give where the expert truly is and

@@ -210,7 +210,9 @@ class ForagingEnv:
     def step(self, action: int, expert_action: int | None = None) -> Observation:
         """Act once. An agent that has just eaten what it wants sees nothing more of the expert."""
         watching = action == WATCH and self.view.kind == "watch"
-        if self.done or not (watching or action < ACTIONS and allowed(self.layout, self.cell)[action]):
+        if self.done or not (
+            watching or action < ACTIONS and allowed(self.layout, self.cell)[action]
+        ):
             raise ValueError(f"action {action} is not possible in cell {self.cell}")
         self.taken += 1
         self.cell = self.cell if watching else destination(self.cell, action)

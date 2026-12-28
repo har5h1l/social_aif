@@ -357,9 +357,7 @@ class _Tree:
         self.meal = float(model.C[MEAL][FED])
         fed = model.B[EATING][FED, HUNGRY, :, self.patches, EAT] > 0  # [patch, map]
         self.feeds = np.array([(fed | ~state).all(axis=1) for state in POSSIBLE])  # [known, patch]
-        self.near = (
-            np.stack([view.near(c) for c in range(CELLS)]) if view.kind == "near" else None
-        )
+        self.near = np.stack([view.near(c) for c in range(CELLS)]) if view.kind == "near" else None
         self.values: dict[tuple[int, int, int, int], float] = {}
         self.potentials: dict[tuple[int, int], tuple[float, float, Floats]] = {}
         self.splits: dict[tuple[int, int, int, bool], list[int]] = {}
