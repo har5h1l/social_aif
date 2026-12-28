@@ -85,6 +85,12 @@ environmental term.
 
 In code, the switch is `social_curiosity`.
 
+When the learner sees every move of the expert, as in the paper, what it will learn about the expert
+does not depend on where it walks, so the social term can hardly steer its choices. In the
+[variants with a limited view](tasks.md#variants-a-limited-view-of-the-expert) it does: the
+expert's current state (its cell, the patches it has visited, whether it has eaten) becomes hidden
+too, and $z$ then includes it. The social term is $I(z; o \mid x)$ with this larger $z$.
+
 The planner works backward from the last step. Let $b$ be the belief, $b'$ the updated belief, $a$ an
 action, $h$ the number of steps left, $r(o)$ the value of the food in $o$ and $c$ the step cost. The
 action value of a learner with social curiosity is

@@ -7,7 +7,8 @@ One TOML per experiment, with one results folder of the same name. There are 14 
 | --- | --- |
 | `paper/` | the four experiments |
 | `supplementary/` | food worth less or more, a scripted expert, a learner with its own knowledge of the map, robustness |
-| `tests/` | tiny configs for the test suite, one per kind of episode |
+| `variants/` | foraging with a limited view of the expert: `near` and `watch` ([variants](../docs/tasks.md#variants-a-limited-view-of-the-expert)); not in the paper |
+| `tests/` | tiny configs for the test suite, one per kind of episode and one per variant |
 
 Full runs write to `results/<folder>/<name>/`. Smoke runs write to `results/smoke/<name>/`,
 so test configs start with `tiny_`.
@@ -33,7 +34,7 @@ run needs the base committed too.
 | `[run]` | `root_seed`, `seeds_per_block`, `steps_per_episode`, `episodes_per_run` |
 | `[scale.smoke]`, `[scale.full]` | `seeds` (a multiple of `seeds_per_block`); they can override `[run]` |
 | `[world]` | `step_cost` and `food`, in nats; `all_layouts` |
-| `[expert]`, `[learner]` | `accuracy`, `horizon`, `precision` (γ); the expert also `kind`; the learner also `social_curiosity` and `unexplained` (ε) |
+| `[expert]`, `[learner]` | `accuracy`, `horizon`, `precision` (γ); the expert also `kind`; the learner also `social_curiosity`, `unexplained` (ε), and `view` (`all`, the default, `near` or `watch`) with `view_radius` (default 2) |
 | `[choosing]` | only for `choosing`: `glimpses`, `steps_per_glimpse`, `maps_offered` |
 | `[[agents]]` | `name`, `kind` (`explains`, `alone`, `reads_reactions`, `counts_colours`) |
 

@@ -4,10 +4,10 @@
 
 | Module in `src/social_learning/` | Holds |
 | --- | --- |
-| `env.py` | The grid, maps and layouts; `World` (one episode's truth), `ForagingEnv` (`reset`, `step`), `Observation` |
+| `env.py` | The grid, maps and layouts; `World` (one episode's truth), `ForagingEnv` (`reset`, `step`), `Observation`, `View` (what the learner sees of the expert) |
 | `model.py` | The generative model: `forager_model` builds A, B, C and D of a forager on a layout; its `Traits` |
 | `maths.py` | Exact log-domain conditioning, `logsumexp`, entropy, softmax, the draw and the best action |
-| `planning.py` | The planner: `plan`, `plan_alone`, and the tabulated `action_values` |
+| `planning.py` | The planner: `plan`, `plan_alone`, `plan_in_view` (for a limited view), and the tabulated `action_values` |
 | `agent.py` | `Agent`, the steps every agent has; `Forager`, the expert and the solitary learner, whose beliefs pymdp updates |
 | `expert_model.py` | The learner's model of the expert: its `Assumptions`, `A_expert` (its policy, read as a likelihood), `B_expert` (where its action leaves it), `imagined_moves`, `glimpse_information` |
 | `social.py` | `SocialLearner`, which explains the expert; and its `SocialBelief` over 72 hypotheses |
@@ -78,6 +78,16 @@ at once.
 **The learner's own plans** are computed at each step with `plan`. They use what each hypothesis says
 the expert will still do. A learner without look-ahead, and the reaction learner, plan as if the expert
 will show nothing more.
+
+**With a limited view** ([variants](tasks.md#variants-a-limited-view-of-the-expert)) what the
+learner sees of the expert depends on where it walks or whether it watches, so the groups above are
+no longer fixed by the step. The learner's belief is then a joint over hypotheses and the expert's
+state (`SocialBelief.expert_states`; `expert_model.move_expert` spreads it over an unseen move).
+`plan_in_view` takes every hypothesis and expert state still held, with its imagined moves and cells
+(`imagined_paths`). Those with the same future are one leaf. It walks the tree of beliefs that
+follow from the learner's own path; a belief is [step, the set of leaves still consistent with what
+was seen, known, cell], and each is valued once. With every move seen it gives the same values as
+`plan`, which the tests check.
 
 **Imagined expert moves** are the expert's best action at each remaining step, under each hypothesis.
 They are computed once for each layout, expert traits, steps left, expert cell, patches it has visited
