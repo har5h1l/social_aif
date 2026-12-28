@@ -1,0 +1,9 @@
+# Variant 1 of foraging, limited view: the learner sees the expert's move only when, after both have
+# moved, the expert is at most view_radius steps away (Manhattan distance). Out of view it sees
+# nothing of the expert, not even its cell. Everything else is paper/foraging.
+base = "../paper/foraging.toml"
+learners = ["full", "no_social_curiosity", "true_belief", "no_look_ahead", "solitary"]
+
+[learner]
+view = "near"
+view_radius = 2

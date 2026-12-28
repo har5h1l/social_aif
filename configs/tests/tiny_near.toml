@@ -1,0 +1,7 @@
+# A tiny run of the limited-view variant of foraging (configs/variants/near.toml).
+base = "tiny_foraging.toml"
+learners = ["full", "no_look_ahead", "no_social_curiosity", "solitary"]
+
+[learner]
+view = "near"
+view_radius = 2

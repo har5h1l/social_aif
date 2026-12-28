@@ -8,7 +8,7 @@ from typing import Any
 
 from social_learning.agent import Agent, forager
 from social_learning.baselines import CountsColours, ReadsReactions
-from social_learning.env import RED, layouts
+from social_learning.env import RED, View, layouts
 from social_learning.expert_model import Assumptions
 from social_learning.model import Traits, forager_model
 from social_learning.social import SocialLearner
@@ -42,6 +42,18 @@ _OPTIONS = {
 """What an ``[[agents]]`` entry may set, for each kind of learner."""
 
 
+def learner_view(settings: Mapping[str, Any]) -> View:
+    """What learners see of the expert's moves: ``[learner] view`` and ``view_radius``.
+
+    The default, ``all``, is the paper's task. A limited view is only for foraging.
+    """
+    learner = settings["learner"]
+    view = View(learner.get("view", "all"), learner.get("view_radius", 2))
+    if view.limited and settings["episode"] != "foraging":
+        raise ValueError(f"view {view.kind!r} is only for foraging episodes")
+    return view
+
+
 def make_learner(entry: Mapping[str, Any], settings: Mapping[str, Any]) -> Agent:
     """The learner of one ``[[agents]]`` entry. For *explains* it states what is assumed about the
     expert, whose look-ahead is the learner's own unless stated, can override ``social_curiosity``,
@@ -60,6 +72,9 @@ def make_learner(entry: Mapping[str, Any], settings: Mapping[str, Any]) -> Agent
     layout = layouts()[0]  # replaced when the first episode begins
     if kind == "alone":
         return forager(layout, RED, traits)
+    view = learner_view(settings)
+    if view.limited and kind in ("reads_reactions", "counts_colours"):
+        raise ValueError(f"{entry['name']}: a {kind} learner needs to see every move of the expert")
     if kind == "counts_colours":
         return CountsColours(layout)
     model = forager_model(layout, RED, traits)
@@ -77,4 +92,4 @@ def make_learner(entry: Mapping[str, Any], settings: Mapping[str, Any]) -> Agent
         foresee_expert=entry.get("foresee_expert", True),
         actual_accuracy=entry.get("actual_accuracy"),
     )
-    return SocialLearner.new(model, assumptions, learner["social_curiosity"])
+    return SocialLearner.new(model, assumptions, learner["social_curiosity"], view)

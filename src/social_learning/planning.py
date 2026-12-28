@@ -37,7 +37,9 @@ from social_learning.env import (
     NO_CUE,
     NO_PATCH,
     RED,
+    WATCH,
     Layout,
+    View,
     allowed,
 )
 from social_learning.maths import softmax, x_log_x
@@ -271,6 +273,169 @@ def _values_everywhere(model: Model) -> Floats:
     for before, q in enumerate(_backward(model, rules, beliefs, apart, curious=False)):
         values[:, before, rules.states] = q
     return values
+
+
+# ---- Plans when what the learner sees of the expert depends on where it goes ----
+#
+# With a limited view (``env.View``), whether a future expert move is seen depends on the learner's
+# own path: on its cell (``near``) or on whether it watches (``watch``). The groups of hypotheses are
+# then no longer fixed by the step alone, so ``plan_in_view`` walks the tree of beliefs itself. A
+# future belief is fixed by [step, the leaves still consistent with what was seen, known, cell]; it
+# keeps every belief it has met in a table, so equal beliefs reached by different paths are valued
+# once. Values, information and the softmax over later choices are those of ``_backward``.
+
+
+def _seeing_table() -> Integers:
+    """see[known, patch, content]: the state of knowledge after seeing a patch; -1 if impossible."""
+    table = np.full((len(POSSIBLE), 3, NO_PATCH), -1, dtype=np.int64)
+    for known, patch, content in np.ndindex(table.shape):
+        left = POSSIBLE[known] & (MAPS[:, patch] == content)
+        if left.any():
+            table[known, patch, content] = knowledge(left)
+    return table
+
+
+SEEING = _seeing_table()
+
+
+def plan_in_view(
+    model: Model,
+    cell: int,
+    weights: Floats,
+    maps: Integers,
+    expert_moves: Integers,
+    expert_cells: Integers,
+    view: View,
+    curious: bool,
+) -> Floats:
+    """Q of each action now (``view.actions`` of them); minus infinity where one is not possible.
+
+    weights[particle] and maps[particle] give the probability and map of each hypothesis together
+    with a state of the expert; expert_moves[particle, step] and expert_cells[particle, step] say
+    what it will do and where that leads. Particles with the same future are one *leaf*. Exact:
+    every leaf stays in the plan.
+    """
+    steps = expert_moves.shape[1]
+    futures = np.concatenate([expert_moves, expert_cells], axis=1)
+    unique, leaf = np.unique(futures, axis=0, return_inverse=True)
+    mass = np.zeros((len(unique), len(MAPS)))
+    np.add.at(mass, (leaf.ravel(), maps), weights)
+    tree = _Tree(model, view, curious, mass, unique[:, :steps] * CELLS + unique[:, steps:])
+    everything = (1 << len(unique)) - 1
+    known = knowledge(mass.any(axis=0))
+    return tree.q(0, everything, known, cell) if steps else _no_steps(model, view, cell)
+
+
+def _no_steps(model: Model, view: View, cell: int) -> Floats:
+    possible = _possible(model.layout, view, cell)
+    return np.where(possible, 0.0, -np.inf)
+
+
+def _possible(layout: Layout, view: View, cell: int) -> NDArray[np.bool_]:
+    possible = allowed(layout, cell)
+    return np.append(possible, True) if view.kind == "watch" else possible
+
+
+class _Tree:
+    """The beliefs a plan can reach. A set of leaves is a bit mask, a Python int."""
+
+    def __init__(
+        self, model: Model, view: View, curious: bool, mass: Floats, seen_as: Integers
+    ) -> None:
+        self.model, self.view, self.curious, self.mass, self.seen_as = (
+            model,
+            view,
+            curious,
+            mass,
+            seen_as,
+        )
+        self.cells = seen_as % CELLS  # [leaf, step]
+        self.steps = seen_as.shape[1]
+        self.patches = list(model.layout)
+        self.next_cell = next_cell(model)
+        self.step_value = float(model.C[MEAL][HUNGRY])
+        self.meal = float(model.C[MEAL][FED])
+        fed = model.B[EATING][FED, HUNGRY, :, self.patches, EAT] > 0  # [patch, map]
+        self.feeds = np.array([(fed | ~state).all(axis=1) for state in POSSIBLE])  # [known, patch]
+        self.near = (
+            np.stack([view.near(c) for c in range(CELLS)]) if view.kind == "near" else None
+        )
+        self.values: dict[tuple[int, int, int, int], float] = {}
+        self.potentials: dict[tuple[int, int], tuple[float, float, Floats]] = {}
+        self.splits: dict[tuple[int, int, int, bool], list[int]] = {}
+
+    def leaves(self, group: int) -> list[int]:
+        return [leaf for leaf in range(len(self.mass)) if group >> leaf & 1]
+
+    def potential(self, group: int, known: int) -> tuple[float, float, Floats]:
+        """The weight of a belief, the potential of ``_potential`` and q(map), all unnormalised."""
+        key = (group, known)
+        if key not in self.potentials:
+            maps = self.mass[self.leaves(group)].sum(axis=0) * POSSIBLE[known]
+            weight = float(maps.sum())
+            total = float(x_log_x(np.array(weight)))
+            if not self.curious:
+                total -= float(x_log_x(maps).sum())
+            self.potentials[key] = (weight, total, maps)
+        return self.potentials[key]
+
+    def split(self, step: int, group: int, cell: int, watching: bool) -> list[int]:
+        """The groups that what the learner sees of the expert's move tells apart."""
+        key = (step, group, cell, watching)
+        if key not in self.splits:
+            leaves = self.leaves(group)
+            if self.view.kind == "all" or watching:
+                seen = np.ones(len(leaves), dtype=bool)
+            elif self.near is not None:
+                seen = self.near[cell, self.cells[leaves, step]]
+            else:
+                seen = np.zeros(len(leaves), dtype=bool)
+            codes = np.where(seen, self.seen_as[leaves, step], -1)
+            parts: dict[int, int] = {}
+            for leaf, code in zip(leaves, codes):
+                parts[int(code)] = parts.get(int(code), 0) | 1 << leaf
+            self.splits[key] = list(parts.values())
+        return self.splits[key]
+
+    def q(self, step: int, group: int, known: int, cell: int) -> Floats:
+        """Q of each action in a belief, normalised by its weight."""
+        weight, before, _ = self.potential(group, known)
+        possible = _possible(self.model.layout, self.view, cell)
+        q = np.full(len(possible), -np.inf)
+        here = self.patches.index(cell) if cell in self.patches else None
+        for action in np.flatnonzero(possible):
+            if action == EAT and here is not None and self.feeds[known, here]:
+                q[action] = self.meal
+                continue
+            watching = action == WATCH
+            after = cell if watching else int(self.next_cell[cell, action])
+            total = before + self.step_value * weight
+            for part in self.split(step, group, after, watching):
+                for child in self._patch_children(part, known, after):
+                    child_weight, child_potential, _ = self.potential(part, child)
+                    if child_weight <= 0:
+                        continue
+                    total += self.value(step + 1, part, child, after) - child_potential
+            q[action] = total / weight
+        return q
+
+    def _patch_children(self, group: int, known: int, cell: int) -> list[int]:
+        if cell not in self.patches:
+            return [known]
+        patch = self.patches.index(cell)
+        return [int(k) for k in SEEING[known, patch] if k >= 0]
+
+    def value(self, step: int, group: int, known: int, cell: int) -> float:
+        """The expected value of the choice in a belief, times its weight; 0 after the last step."""
+        if step == self.steps:
+            return 0.0
+        key = (step, group, known, cell)
+        if key not in self.values:
+            q = self.q(step, group, known, cell)
+            weight = self.potential(group, known)[0]
+            chosen = softmax(q, self.model.traits.gamma) * np.where(np.isfinite(q), q, 0.0)
+            self.values[key] = weight * float(chosen.sum())
+        return self.values[key]
 
 
 # ---- Groups of hypotheses ----

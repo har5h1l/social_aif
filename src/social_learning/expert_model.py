@@ -142,6 +142,89 @@ def _transitions(
     return np.asarray(B_cell().argmax(axis=0)), patch_bit, feeds
 
 
+# ---- Where the expert may be, when the learner does not see every move ----
+# With a limited view (``env.View``) the learner's belief is a joint over the hypothesis and the
+# expert's state: states[h, cell, visited, fed], in probabilities. An unseen move spreads it with
+# the expert's softmax policy and the unexplained share, as ``A_expert`` and ``B_expert`` do.
+
+STATE_SHAPE = (CELLS, 8, 2)
+"""The expert's states: its cell, the patches it has visited (a bit mask), and whether it is fed."""
+
+
+def expert_start() -> Floats:
+    """[h, cell, visited, fed]: 1 where the expert starts, for every hypothesis."""
+    states = np.zeros((len(WANTS), *STATE_SHAPE))
+    states[:, START, 0, 0] = 1.0
+    return states
+
+
+def move_expert(
+    layout: Layout, expert: Traits, unexplained: float, states: Floats, steps_left: int
+) -> Floats:
+    """P(action, h, next cell, next visited, next fed) from states[h, cell, visited, fed].
+
+    Multiplies each state's probability by the probability of each action there, and puts it where
+    the action leads. Summed over everything but h, it gives back the mass of each hypothesis.
+    """
+    leads_to, patch_bit, feeds = _transitions(layout)
+    everyone = np.arange(len(WANTS))
+    moved = np.zeros((ACTIONS, *states.shape))
+    for cell, visited in zip(*np.nonzero(states.any(axis=(0, 3)))):
+        possible = allowed(layout, int(cell))
+        share = unexplained * possible / possible.sum()
+        hungry = ExpertState(cell, visited, np.zeros(len(WANTS), dtype=bool))
+        policies = (_policy(layout, expert, hungry, steps_left), np.eye(ACTIONS)[STAY])
+        for fed, explained in enumerate(policies):
+            mass = states[:, cell, visited, fed]
+            if not mass.any():
+                continue
+            policy = (1.0 - unexplained) * np.broadcast_to(explained, (len(WANTS), ACTIONS)) + share
+            for action in np.flatnonzero(possible):
+                after = leads_to[cell, action]
+                now_fed = (fed | feeds[WANTS, CONTENTS, cell, action]).astype(np.int64)
+                np.add.at(
+                    moved,
+                    (action, everyone, after, visited | patch_bit[after], now_fed),
+                    mass * policy[:, action],
+                )
+    return moved
+
+
+def A_expert_states(
+    layout: Layout, expert: Traits, unexplained: float, states: Floats, steps_left: int
+) -> Floats:
+    """P(expert's next action | h) when its state is uncertain, as [action, h]: ``A_expert``
+    averaged over states[h, ...]."""
+    by_action = move_expert(layout, expert, unexplained, states, steps_left).sum(axis=(2, 3, 4))
+    mass = states.sum(axis=(1, 2, 3))
+    return np.divide(by_action, mass, np.zeros_like(by_action), where=mass > 0)
+
+
+def imagined_paths(
+    layout: Layout, expert: Traits, states: NDArray[np.bool_], steps_left: int
+) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.int64]]:
+    """The expert's best moves from every state still possible, and the cells they lead to.
+
+    Returns the hypothesis, the moves [state, step] and the cells [state, step] of each possible
+    state (states[h, cell, visited, fed]), in the order of ``np.nonzero``. A fed expert stays.
+    """
+    leads_to, _, _ = _transitions(layout)
+    hypothesis, cell, visited, fed = np.nonzero(states)
+    moves = np.full((len(hypothesis), steps_left), STAY, dtype=np.int64)
+    hungry = ~fed.astype(bool)
+    nobody_fed = np.zeros(len(WANTS), dtype=bool).tobytes()
+    for start, seen in {(int(c), int(v)) for c, v in zip(cell[hungry], visited[hungry])}:
+        here = hungry & (cell == start) & (visited == seen)
+        paths = _imagined_moves(layout, expert, start, seen, nobody_fed, steps_left)
+        moves[here] = paths[hypothesis[here]]
+    cells = np.empty_like(moves)
+    where = cell
+    for step in range(steps_left):
+        where = leads_to[where, moves[:, step]]
+        cells[:, step] = where
+    return hypothesis, moves, cells
+
+
 # ---- What a glimpse tells ----
 
 

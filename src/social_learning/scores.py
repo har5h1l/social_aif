@@ -80,25 +80,32 @@ def _plain(value: Any) -> float | None:
 # ---- Rows ----
 
 
-def step_rows(steps: list[Step], label: Row) -> list[Row]:
-    """Whole numbers only: together with the config they are enough to replay the episode."""
+def step_rows(
+    steps: list[Step], label: Row, expert_actions: list[int] | None = None
+) -> list[Row]:
+    """Whole numbers only: together with the config they are enough to replay the episode.
+
+    With a limited view, pass the expert's actions: the rows then give where the expert truly is and
+    whether the learner saw its move (``expert_seen``), not only what was seen.
+    """
     rows, expert_cell = [], START
     for number, step in enumerate(steps[1:], start=1):
         seen = step.observation
-        action = seen.expert_action
+        action = seen.expert_action if expert_actions is None else expert_actions[number - 1]
         if action is not None:
             expert_cell = destination(expert_cell, action)
-        rows.append(
-            {
-                **label,
-                "step": number,
-                "action": step.action,
-                "cell": seen.cell,
-                "patch": seen.patch,
-                "expert_cell": None if action is None else expert_cell,
-                "expert_ate": None if action is None else int(action == EAT),
-            }
-        )
+        row = {
+            **label,
+            "step": number,
+            "action": step.action,
+            "cell": seen.cell,
+            "patch": seen.patch,
+            "expert_cell": None if action is None else expert_cell,
+            "expert_ate": None if action is None else int(action == EAT),
+        }
+        if expert_actions is not None:
+            row["expert_seen"] = int(seen.expert_action is not None)
+        rows.append(row)
     return rows
 
 

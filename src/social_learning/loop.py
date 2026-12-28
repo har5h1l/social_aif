@@ -10,7 +10,7 @@ from social_learning.choosing import simulate_choosing_seed
 from social_learning.configs import load_config, stream_rng
 from social_learning.env import RED, ForagingEnv
 from social_learning.episodes import draw_world, expert_walk, forage, replay, watched
-from social_learning.learners import make_learner
+from social_learning.learners import learner_view, make_learner
 from social_learning.runs import Tables, results_folder, run_blocks
 from social_learning.scores import (
     episode_label,
@@ -26,6 +26,7 @@ def simulate_seed(settings: Mapping[str, Any], seed: int, tables: Tables) -> Non
     run, root = settings["run"], settings["run"]["root_seed"]
     total = run["steps_per_episode"]
     learners = {entry["name"]: make_learner(entry, settings) for entry in settings["agents"]}
+    view = learner_view(settings)
     for episode in range(1, run["episodes_per_run"] + 1):
         key = f"{seed}/{episode}"
         world = draw_world(settings, seed, key)
@@ -46,12 +47,13 @@ def simulate_seed(settings: Mapping[str, Any], seed: int, tables: Tables) -> Non
                     wants=RED,
                     cue=world.learner_cue,
                     steps=total,
+                    view=view,
                 )
                 rng = stream_rng(root, key, "learner_actions")
                 steps, learners[name] = forage(env, learner, actions, rng)
                 outcome = forage_row(steps, world)
             label = {"agent": name, **when}
-            tables["steps"] += step_rows(steps, label)
+            tables["steps"] += step_rows(steps, label, actions if view.limited else None)
             tables["episodes"].append({**label, **episode_label(world, settings), **outcome})
 
 

@@ -1,0 +1,6 @@
+# A tiny run of the watch-action variant of foraging (configs/variants/watch.toml).
+base = "tiny_foraging.toml"
+learners = ["full", "no_look_ahead", "no_social_curiosity", "solitary"]
+
+[learner]
+view = "watch"

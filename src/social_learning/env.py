@@ -21,6 +21,9 @@ RED, BLUE, EMPTY, NO_PATCH = 0, 1, 2, 3
 UP, LEFT, STAY, RIGHT, DOWN, EAT = range(6)
 ACTIONS = 6
 
+WATCH = ACTIONS
+"""The seventh action, only with ``View("watch")``: stay, pay the step and see the expert's move."""
+
 MAPS = np.array(list(permutations((RED, BLUE, EMPTY))))
 """MAPS[map, patch]: the six ways to fill the three patches."""
 
@@ -70,6 +73,10 @@ def _distances() -> NDArray[np.int64]:
 
 DISTANCE = _distances()
 
+_ROWS, _COLUMNS = np.array(_SQUARES).T
+MANHATTAN = np.abs(_ROWS[:, None] - _ROWS) + np.abs(_COLUMNS[:, None] - _COLUMNS)
+"""Manhattan distance between every pair of cells on the grid; blocked cells do not hide anything."""
+
 
 @lru_cache(maxsize=None)
 def layouts(*, all_checkable: bool = False) -> tuple[Layout, ...]:
@@ -109,6 +116,51 @@ def toward(cell: int, target: int) -> NDArray[np.bool_]:
     return np.append(CAN_MOVE[cell] & closer, False)
 
 
+VIEWS = ("all", "near", "watch")
+
+
+@dataclass(frozen=True)
+class View:
+    """What a learner sees of the expert's moves.
+
+    - ``all``: every move, wherever the learner stands (the paper's task).
+    - ``near``: a move only when, after both have moved, the expert is at most ``radius`` steps away
+      (Manhattan distance on the grid).
+    - ``watch``: a move only in a step in which the learner takes ``WATCH``.
+
+    A move that is seen shows the action and the cell it leads to. A move that is not seen shows
+    nothing of the expert, its cell included.
+    """
+
+    kind: str = "all"
+    radius: int = 2
+
+    def __post_init__(self) -> None:
+        if self.kind not in VIEWS:
+            raise ValueError(f"unknown view {self.kind!r}; choose from {VIEWS}")
+        if self.radius < 0:
+            raise ValueError("the view radius cannot be negative")
+
+    @property
+    def limited(self) -> bool:
+        return self.kind != "all"
+
+    @property
+    def actions(self) -> int:
+        """How many actions the learner has: six, and ``WATCH`` with the watch view."""
+        return ACTIONS + (self.kind == "watch")
+
+    def near(self, learner_cell: int) -> NDArray[np.bool_]:
+        """[cell]: where the expert is in view of a learner in this cell (``near`` only)."""
+        return np.asarray(MANHATTAN[learner_cell] <= self.radius)
+
+    def sees(self, action: int, learner_cell: int, expert_cell: int) -> bool:
+        """Is the expert's move seen, given the learner's action and both cells after the step?"""
+        if self.kind == "watch":
+            return action == WATCH
+        return self.kind == "all" or bool(self.near(learner_cell)[expert_cell])
+
+
 @dataclass(frozen=True)
 class World:
     """The truth of one episode. The loop and the evaluator read it; a learner never does."""
@@ -130,10 +182,12 @@ class Observation:
     cue: int = NO_CUE
     expert_action: int | None = None  # None when nothing of the expert was seen
     finished: bool = False  # it has eaten the food it wants
+    expert_cell: int | None = None  # where the seen move led; given only with a limited view
 
 
 class ForagingEnv:
-    """One agent foraging in one episode. The other agent's walk is given, because the expert ignores the learner."""
+    """One agent foraging in one episode. The other agent's walk is given, because the expert ignores
+    the learner. With a limited ``view`` the agent sees only some of the expert's moves."""
 
     def __init__(
         self,
@@ -143,28 +197,41 @@ class ForagingEnv:
         wants: int,
         cue: int,
         steps: int,
+        view: View = View(),
     ) -> None:
         self.layout, self.contents, self.wants, self.cue = layout, contents, wants, cue
-        self.steps = steps
+        self.steps, self.view = steps, view
 
     def reset(self) -> Observation:
         self.cell, self.taken, self.done = START, 0, False
+        self.expert_cell = START
         return Observation(self.cell, NO_PATCH, self.steps, cue=self.cue)
 
     def step(self, action: int, expert_action: int | None = None) -> Observation:
         """Act once. An agent that has just eaten what it wants sees nothing more of the expert."""
-        if self.done or not allowed(self.layout, self.cell)[action]:
+        watching = action == WATCH and self.view.kind == "watch"
+        if self.done or not (watching or action < ACTIONS and allowed(self.layout, self.cell)[action]):
             raise ValueError(f"action {action} is not possible in cell {self.cell}")
         self.taken += 1
-        self.cell = destination(self.cell, action)
+        self.cell = self.cell if watching else destination(self.cell, action)
         finished = action == EAT and self._patch() == self.wants
         self.done = finished or self.taken == self.steps
+        seen, expert_cell = expert_action, None
+        if self.view.limited:
+            if expert_action is None:
+                raise ValueError("a limited view needs the expert's action at every step")
+            self.expert_cell = destination(self.expert_cell, expert_action)
+            if self.view.sees(action, self.cell, self.expert_cell):
+                expert_cell = self.expert_cell
+            else:
+                seen = None
         return Observation(
             cell=self.cell,
             patch=self._patch(),
             steps_left=self.steps - self.taken,
-            expert_action=None if finished else expert_action,
+            expert_action=None if finished else seen,
             finished=finished,
+            expert_cell=None if finished else expert_cell,
         )
 
     def _patch(self) -> int:

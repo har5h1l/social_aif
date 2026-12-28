@@ -1,0 +1,8 @@
+# Variant 2 of foraging, a watch action: the learner sees the expert's move only in a step in which
+# it watches. Watching is a seventh action: it stays where it is, pays the step cost and cannot eat.
+# With any other action the expert's move is not seen. Everything else is paper/foraging.
+base = "../paper/foraging.toml"
+learners = ["full", "no_social_curiosity", "true_belief", "no_look_ahead", "solitary"]
+
+[learner]
+view = "watch"
