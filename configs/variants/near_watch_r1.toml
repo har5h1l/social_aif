@@ -1,0 +1,10 @@
+# Variants 1 and 2 together: the learner sees the expert's move only in a step in which it watches
+# AND, after both have moved, the expert is at most view_radius steps away (here 1) (Manhattan distance).
+# Watching stays where it is, pays the step cost and cannot eat; watching from too far shows
+# nothing. Everything else is paper/foraging.
+base = "../paper/foraging.toml"
+learners = ["full", "no_social_curiosity", "true_belief", "no_look_ahead", "solitary"]
+
+[learner]
+view = "near_watch"
+view_radius = 1
